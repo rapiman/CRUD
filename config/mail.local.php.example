@@ -1,0 +1,17 @@
+<?php
+// Copiar como config/mail.local.php (NO va al repo) y completar.
+// Con MAIL_HOST vacío no se envían correos y la recuperación de contraseña
+// responde igual, pero el correo no llega.
+
+define('MAIL_HOST', 'smtp.ejemplo.com');
+define('MAIL_PORT', 587);
+define('MAIL_USER', '');
+define('MAIL_PASS', '');
+define('MAIL_FROM', 'no-reply@ejemplo.com');
+define('MAIL_FROM_NAME', 'CRUD');
+
+// Correos de los avisos: '' no envía, una dirección recibe todos (para probar), 'todos' envía a cada destinatario
+define('AVISOS_CORREO', '');
+
+// Dirección pública del CRUD, para el enlace del correo (con / final)
+define('APP_URL', 'https://ejemplo.com/crud/');

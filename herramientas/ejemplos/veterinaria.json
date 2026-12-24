@@ -1,0 +1,196 @@
+{
+  "tenant": {
+    "codigo": "VETERINARIA",
+    "nombre": "Veterinaria Patitas",
+    "nombreCorto": "VET",
+    "slogan": "Cuidado para toda la familia",
+    "logo": "bi bi-heart-pulse",
+    "base": "veterinaria",
+    "moduloInicial": "citas"
+  },
+  "usuario": {
+    "username": "admin",
+    "nombre": "Administración",
+    "apellido": "Patitas",
+    "email": "admin@veterinaria.example"
+  },
+  "sql": ["veterinaria.sql"],
+  "auditoria": true,
+  "roles": [
+    {
+      "codigo": "RECEPCION",
+      "nombre": "Recepción",
+      "permisos": {
+        "duenos": ["ver", "crear", "editar"],
+        "mascotas": ["ver", "crear", "editar"],
+        "veterinarios": ["ver"],
+        "citas": ["ver", "crear", "editar", "eliminar"],
+        "servicios": ["ver"],
+        "planes": ["ver"],
+        "productos": ["ver"],
+        "ventas": ["ver", "crear"]
+      }
+    },
+    {
+      "codigo": "VETERINARIO",
+      "nombre": "Veterinario",
+      "permisos": {
+        "duenos": ["ver"],
+        "mascotas": ["ver", "editar"],
+        "veterinarios": ["ver"],
+        "citas": ["ver", "editar"]
+      }
+    }
+  ],
+  "menu": [
+    { "nombre": "Atención", "icono": "bi bi-calendar-heart", "modulos": ["citas", "mascotas", "duenos"] },
+    { "nombre": "Tienda", "icono": "bi bi-shop", "modulos": ["ventas", "productos", "planes", "servicios"] },
+    { "nombre": "Equipo", "icono": "bi bi-person-badge", "modulos": ["veterinarios"] }
+  ],
+  "panel": {
+    "titulo": "Resumen de la clínica",
+    "indicadores": [
+      { "titulo": "Citas de hoy", "icono": "bi bi-calendar-check", "modulo": "citas", "campoFecha": "fecha", "periodo": "hoy", "filtro": ["estado", "<>", "Cancelada"] },
+      { "titulo": "Agendadas, próximos 7 días", "icono": "bi bi-calendar-week", "modulo": "citas", "campoFecha": "fecha", "periodo": "proximos_7", "filtro": ["estado", "=", "Agendada"] },
+      { "titulo": "Ventas del mes", "icono": "bi bi-cash-coin", "modulo": "ventas", "sumar": "total", "formato": "dinero", "campoFecha": "fecha", "periodo": "mes", "roles": ["ADMIN"] },
+      { "titulo": "Productos por agotarse", "icono": "bi bi-box-seam", "modulo": "productos", "filtro": ["stock", "<=", 5], "alerta": 1, "roles": ["ADMIN", "RECEPCION"] }
+    ],
+    "graficos": [
+      { "titulo": "Ventas", "tipo": "barras", "modulo": "ventas", "sumar": "total", "formato": "dinero", "agrupar": "fecha", "roles": ["ADMIN"] },
+      { "titulo": "Productos más vendidos", "tipo": "ranking", "modulo": "ventas", "hijos": "productos", "sumar": "cantidad", "agrupar": "producto_id", "campoFecha": "fecha", "roles": ["ADMIN"] },
+      { "titulo": "Citas por estado", "tipo": "dona", "modulo": "citas", "agrupar": "estado", "campoFecha": "fecha", "roles": ["ADMIN", "RECEPCION"] },
+      { "titulo": "Citas por veterinario", "tipo": "ranking", "modulo": "citas", "agrupar": "veterinario_id", "campoFecha": "fecha", "roles": ["ADMIN", "VETERINARIO"] }
+    ],
+    "mapa": {
+      "titulo": "Dueños y visitas a domicilio", "modulo": "duenos", "campo": "ubicacion",
+      "destacar": ["a_domicilio", "=", true], "leyenda": ["Atención a domicilio", "Se atiende en la clínica"],
+      "roles": ["ADMIN", "RECEPCION"]
+    }
+  },
+  "avisos": [
+    {
+      "codigo": "citas_proximas", "titulo": "Citas próximas", "icono": "bi bi-calendar-check", "modulo": "citas",
+      "campoFecha": "fecha", "periodo": "manana", "filtro": ["estado", "=", "Agendada"], "hora": "18:00",
+      "mostrar": ["mascota_id", "veterinario_id", "fecha"],
+      "para": {
+        "roles": ["RECEPCION"],
+        "cliente": {
+          "correo": "mascota_id.dueno_id.email", "asunto": "Recordatorio de su cita",
+          "mensaje": "Le recordamos la cita de {mascota_id} con {veterinario_id} el {fecha}. Si no puede asistir, por favor avísenos."
+        }
+      }
+    },
+    {
+      "codigo": "stock_bajo", "titulo": "Stock bajo", "icono": "bi bi-box-seam", "modulo": "productos",
+      "filtro": ["stock", "<=", 5], "cadaMinutos": 15, "mostrar": ["nombre", "stock"],
+      "para": { "roles": ["ADMIN"] }
+    }
+  ],
+  "modulos": {
+    "citas": {
+      "singular": "Cita", "plural": "Citas", "genero": "F", "icono": "bi bi-calendar-check",
+      "calendario": { "fecha": "fecha", "titulo": ["mascota_id", "veterinario_id"], "color": "estado", "minutos": 30 },
+      "ficha": { "titulo": "mascota_id", "resumen": ["fecha", "estado"] },
+      "campos": [
+        { "nombre": "mascota_id", "tipo": "select", "modulo": "mascotas", "requerido": true },
+        { "nombre": "veterinario_id", "tipo": "select", "modulo": "veterinarios", "requerido": true },
+        { "nombre": "fecha", "tipo": "datetime", "requerido": true },
+        { "nombre": "estado", "tipo": "select", "opciones": ["Agendada", "Atendida", "Cancelada"], "defecto": "Agendada", "requerido": true },
+        { "nombre": "valor", "tipo": "number", "min": 0, "defecto": 15000 },
+        { "nombre": "motivo", "tipo": "textarea" }
+      ]
+    },
+    "mascotas": {
+      "singular": "Mascota", "plural": "Mascotas", "genero": "F", "icono": "bi bi-emoji-smile",
+      "ficha": {
+        "titulo": "nombre", "resumen": ["especie", "dueno_id"],
+        "pestanas": [
+          { "nombre": "Vacunas", "campos": ["vacunas"] },
+          { "nombre": "Citas", "modulo": "citas", "por": "mascota_id" },
+          { "nombre": "Archivos", "archivos": true }
+        ]
+      },
+      "campos": [
+        { "nombre": "nombre", "requerido": true },
+        { "nombre": "dueno_id", "etiqueta": "Dueño", "tipo": "select", "modulo": "duenos", "requerido": true },
+        { "nombre": "especie", "tipo": "select", "opciones": ["Perro", "Gato", "Ave", "Otro"], "requerido": true },
+        { "nombre": "nacimiento", "tipo": "date" },
+        { "nombre": "esterilizada", "tipo": "checkbox" },
+        {
+          "nombre": "vacunas", "tipo": "hijos", "singular": "Vacuna",
+          "campos": [
+            { "nombre": "vacuna", "requerido": true },
+            { "nombre": "aplicada", "tipo": "date", "requerido": true },
+            { "nombre": "veterinario_id", "tipo": "select", "modulo": "veterinarios" }
+          ]
+        }
+      ]
+    },
+    "duenos": {
+      "singular": "Dueño", "plural": "Dueños", "icono": "bi bi-person",
+      "ficha": {
+        "titulo": "nombre", "resumen": ["telefono", "email"],
+        "pestanas": [
+          { "nombre": "Mascotas", "modulo": "mascotas", "por": "dueno_id" },
+          { "nombre": "Ventas", "modulo": "ventas", "por": "dueno_id" },
+          { "nombre": "Archivos", "archivos": true }
+        ]
+      },
+      "campos": [
+        { "nombre": "nombre", "requerido": true },
+        { "nombre": "telefono", "etiqueta": "Teléfono", "tipo": "tel", "requerido": true },
+        { "nombre": "email", "etiqueta": "Correo", "tipo": "email" },
+        { "nombre": "direccion", "etiqueta": "Dirección", "tipo": "textarea" },
+        { "nombre": "a_domicilio", "etiqueta": "Atención a domicilio", "tipo": "checkbox" },
+        { "nombre": "ubicacion", "etiqueta": "Ubicación", "tipo": "ubicacion", "ancho": 1 }
+      ]
+    },
+    "veterinarios": {
+      "singular": "Veterinario", "plural": "Veterinarios", "icono": "bi bi-person-badge",
+      "campos": [
+        { "nombre": "nombre", "requerido": true },
+        { "nombre": "especialidad", "tipo": "select", "opciones": ["General", "Cirugía", "Dermatología"], "requerido": true },
+        { "nombre": "activo", "tipo": "checkbox", "defecto": true }
+      ]
+    },
+    "servicios": {
+      "singular": "Servicio", "plural": "Servicios", "icono": "bi bi-clipboard-heart",
+      "campos": [
+        { "nombre": "nombre", "requerido": true },
+        { "nombre": "precio", "tipo": "number", "min": 0, "requerido": true }
+      ]
+    },
+    "planes": {
+      "singular": "Plan", "plural": "Planes", "icono": "bi bi-card-checklist",
+      "campos": [
+        { "nombre": "nombre", "requerido": true },
+        { "nombre": "servicios", "tipo": "varios", "modulo": "servicios", "singular": "Servicio", "requerido": true }
+      ]
+    },
+    "productos": {
+      "singular": "Producto", "plural": "Productos", "icono": "bi bi-box-seam",
+      "campos": [
+        { "nombre": "nombre", "requerido": true },
+        { "nombre": "precio", "tipo": "number", "min": 0, "requerido": true },
+        { "nombre": "stock", "tipo": "number", "min": 0, "defecto": 0, "requerido": true }
+      ]
+    },
+    "ventas": {
+      "singular": "Venta", "plural": "Ventas", "genero": "F", "icono": "bi bi-cart",
+      "sp": { "crear": "sp_ventas_registrar", "actualizar": "sp_ventas_registrar", "eliminar": "sp_ventas_eliminar" },
+      "ficha": { "titulo": "dueno_id", "resumen": ["fecha"] },
+      "campos": [
+        { "nombre": "dueno_id", "etiqueta": "Dueño", "tipo": "select", "modulo": "duenos" },
+        { "nombre": "fecha", "tipo": "date", "requerido": true },
+        { "nombre": "total", "tipo": "number", "formulario": false },
+        {
+          "nombre": "productos", "tipo": "hijos", "singular": "Producto", "requerido": true,
+          "campos": [
+            { "nombre": "producto_id", "tipo": "select", "modulo": "productos", "requerido": true },
+            { "nombre": "cantidad", "tipo": "number", "min": 1, "defecto": 1, "requerido": true }
+          ]
+        }
+      ]
+    }
+  }
+}

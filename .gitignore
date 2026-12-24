@@ -1,0 +1,16 @@
+# Volcados con datos reales: no van al repo
+dump-*.sql
+basededatos/
+*.dump
+*.backup
+
+# Credenciales de la base (ver config/db.local.php.example)
+config/db.local.php
+config/database.php
+
+# Credenciales del correo (ver config/mail.local.php.example)
+config/mail.local.php
+
+# Logs y subidas del servidor
+logs/
+uploads/

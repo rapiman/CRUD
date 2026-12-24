@@ -1,0 +1,9 @@
+[Unit]
+Description=CRUD: revisar avisos y enviar los correos pendientes
+After=network-online.target postgresql.service
+
+[Service]
+Type=oneshot
+User=www-data
+ExecStart=/usr/bin/php /var/www/html/crud/herramientas/avisos.php
+TimeoutStartSec=15min
