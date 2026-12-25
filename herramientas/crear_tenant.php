@@ -12,12 +12,16 @@
  * Las credenciales de PostgreSQL salen de config/db.local.php.
  * Ejemplo de definición: herramientas/ejemplos/veterinaria.json
  *
+ * Los campos también se agregan, cambian y eliminan en la pantalla (config/Campos.php). Con --agregar, uno eliminado que siga en el archivo se vuelve a crear.
+ *
  * No genera SP por módulo: el CRUD normal lo hacen los de herramientas/sql/sp_crud.sql.
  * Un módulo puede usar SP propios en "sp"; su código va en un archivo indicado en "sql".
  * "panel" define la pantalla de inicio. Con --agregar el panel se reemplaza entero por el del archivo.
  * "avisos" define los correos y la campana (config/Avisos.php). Con --agregar se reemplazan por los del archivo; [] los quita.
  * "auditoria": true anota quién cambia qué; {"guardarDias": 365} borra además lo más antiguo; false deja de anotar.
  * "calendario", dentro de un módulo con fecha, le agrega esa vista. Con --agregar queda como en el archivo.
+ * "estados", dentro de un módulo, define qué cambios admite un select con opciones y en qué estados no se modifica el registro
+ *   (config/Estados.php). El "codigo" de cada cambio es una acción más para los permisos de los roles.
  * "roles": con --agregar, los permisos de un rol que ya existe no cambian, porque se marcan en la pantalla Roles (api/roles.php);
  * del archivo se toman solo los de módulos nuevos, y se avisa lo que difiere. Un rol eliminado en la pantalla no se vuelve a crear.
  * Cada módulo se ve en una sola pantalla con las pestañas Listado y Registro (js/ficha.js). "ficha", dentro de un módulo,
@@ -34,17 +38,11 @@ require_once __DIR__ . '/../config/SQLQueries.php';
 require_once __DIR__ . '/../config/Panel.php';
 require_once __DIR__ . '/../config/Avisos.php';
 require_once __DIR__ . '/../config/Archivos.php';
+require_once __DIR__ . '/../config/Campos.php';
 
 const IDENTIFICADOR = '/^[a-z][a-z0-9_]{0,39}$/';
 const ACCIONES = Permisos::ACCIONES;
-// tipo del formulario => tipo de la columna
-const TIPOS = [
-    'text' => 'varchar(255)', 'email' => 'varchar(255)', 'tel' => 'varchar(50)',
-    'textarea' => 'text', 'number' => 'numeric', 'checkbox' => 'boolean',
-    'date' => 'date', 'time' => 'time', 'datetime' => 'timestamp',
-    'select' => 'varchar(100)', 'file' => 'varchar(500)',
-    'ubicacion' => 'varchar(50)', // "latitud,longitud"
-];
+const TIPOS = Campos::TIPOS;
 const TIPOS_HIJOS = ['text', 'email', 'tel', 'textarea', 'number', 'checkbox', 'date', 'time', 'select'];
 const BOTONES = [1, 2, 3]; // ver, editar, eliminar (cfg_botones)
 const MODULOS_USUARIOS = ['usuarios', 'perfil_usuario', 'roles'];
@@ -54,10 +52,10 @@ const PARAMETROS_SP = ['listar' => '', 'obtener' => 'integer', 'crear' => 'integ
 const SP_GENERICOS = [__DIR__ . '/sql/sp_crud.sql', __DIR__ . '/sql/sp_panel.sql', __DIR__ . '/sql/sp_avisos.sql'];
 const SP_AUDITORIA = __DIR__ . '/sql/sp_auditoria.sql';
 const SP_ARCHIVOS = __DIR__ . '/sql/sp_archivos.sql';
+const SP_ESTADOS = __DIR__ . '/sql/sp_estados.sql';
 const TIPOS_GRAFICO = ['barras', 'linea', 'dona', 'ranking'];
 const COMPARADORES = ['=', '<>', '<', '<=', '>', '>=', 'vacio', 'no_vacio'];
-// js/modales.js (debeExcluirCampo) no envía estos campos al editar
-const CAMPOS_EXCLUIDOS = ['productos' => ['stock_actual', 'stock_minimo'], 'tipos_documento' => ['correlativo_actual']];
+const CAMPOS_EXCLUIDOS = Campos::EXCLUIDOS;
 
 // ---------------------------------------------------------------------------
 // Lectura y revisión de la definición
@@ -215,6 +213,7 @@ function leerDefinicion($archivo, array $reservadas) {
     foreach ($modulos as $codigo => $m) {
         if (isset($m['calendario'])) $modulos[$codigo]['calendario'] = revisarCalendario($m['calendario'], $codigo, $m['campos'], $errores);
         if (isset($m['ficha'])) $modulos[$codigo]['ficha'] = revisarFicha($m['ficha'], $codigo, $modulos, $errores);
+        if (isset($m['estados'])) $modulos[$codigo]['estados'] = revisarEstados($m['estados'], $codigo, $m['campos'], $errores);
     }
 
     $visibles = array_merge($codigos, ['usuarios']);
@@ -228,8 +227,9 @@ function leerDefinicion($archivo, array $reservadas) {
             if (!in_array($modulo, $visibles, true)) {
                 $errores[] = "roles.$rol: el módulo '$modulo' no existe";
             }
-            if (array_diff($acciones, ACCIONES)) {
-                $errores[] = "roles.$rol.$modulo: acciones posibles: " . implode(', ', ACCIONES);
+            $posibles = array_merge(ACCIONES, array_column($modulos[$modulo]['estados']['cambios'] ?? [], 'codigo'));
+            if (array_diff($acciones, $posibles)) {
+                $errores[] = "roles.$rol.$modulo: acciones posibles: " . implode(', ', $posibles);
             }
         }
     }
@@ -296,6 +296,9 @@ function leerDefinicion($archivo, array $reservadas) {
         foreach ($r['permisos'] ?? [] as $modulo => $acciones) {
             if (in_array('auditoria', $acciones, true) && !$auditoria) {
                 $avisos[] = "El rol {$r['codigo']} puede ver la auditoría de '$modulo', pero el tenant no la tiene activada";
+            }
+            if (array_diff($acciones, ACCIONES) && !in_array('ver', $acciones, true)) {
+                $avisos[] = "El rol {$r['codigo']} puede cambiar el estado en '$modulo' pero no verlo, así que no podrá hacerlo";
             }
             if (in_array('exportar', $acciones, true) && !in_array('ver', $acciones, true)) {
                 $avisos[] = "El rol {$r['codigo']} puede exportar '$modulo' pero no verlo, así que no podrá hacerlo";
@@ -578,7 +581,7 @@ function revisarFicha($ficha, $codigo, array $modulos, array &$errores) {
         $aqui = "$lugar.pestanas." . ($p['nombre'] ?? $i);
         if (!is_array($p) || !is_string($p['nombre'] ?? null) || $p['nombre'] === '') {
             $errores[] = "$aqui: falta 'nombre'";
-        } elseif (in_array($p['nombre'], ['Listado', 'Registro', 'Historial'], true)) {
+        } elseif (in_array($p['nombre'], ['Listado', 'Registro', 'Estados', 'Historial'], true)) {
             $errores[] = "$aqui: esa pestaña se agrega sola";
         } elseif (isset($p['campos']) + isset($p['modulo']) + isset($p['archivos']) !== 1) {
             $errores[] = "$aqui: lleva 'campos', o 'modulo' con 'por', o 'archivos', pero solo uno";
@@ -609,6 +612,51 @@ function revisarFicha($ficha, $codigo, array $modulos, array &$errores) {
         $errores[] = "$lugar.pestanas: al menos un campo debe quedar fuera, para la pestaña Registro";
     }
     return $salida;
+}
+
+/**
+ * Revisa los estados de un módulo y completa cada cambio. "campo" es un select con opciones y su "defecto" es el estado inicial.
+ *   {"campo": "estado", "bloqueados": ["Aprobada"], "cambios": [{"codigo": "aprobar", "nombre": "Aprobar", "de": "Borrador", "a": "Aprobada",
+ *    "comentario": true (se exige), "otraPersona": true (no lo hace quien creó el registro), "sp": "sp_x" (recibe el id)}]}
+ */
+function revisarEstados($def, $codigo, array $campos, array &$errores) {
+    $lugar = "modulos.$codigo.estados";
+    if (!is_array($def) || array_diff(array_keys($def), ['campo', 'bloqueados', 'cambios']) || !is_array($def['cambios'] ?? null) || !is_array($def['bloqueados'] ?? [])) {
+        $errores[] = "$lugar: se escribe con 'campo', 'bloqueados' y 'cambios'";
+        return null;
+    }
+    $c = array_column($campos, null, 'nombre')[is_string($def['campo'] ?? null) ? $def['campo'] : ''] ?? null;
+    if (!$c || $c['tipo'] !== 'select' || empty($c['opciones']) || !$c['formulario']) {
+        $errores[] = "$lugar.campo: debe ser un select del formulario con 'opciones'";
+        return null;
+    }
+    $estados = array_map(function ($o) { return (string)(is_array($o) ? $o['value'] : $o); }, $c['opciones']);
+    $inicial = $c['defecto'] ?? null;
+    $bloqueados = array_values($def['bloqueados'] ?? []);
+    if (!in_array($inicial, $estados, true)) $errores[] = "$lugar: el campo '{$c['nombre']}' necesita en 'defecto' el estado inicial, que es una de sus opciones";
+    if (array_diff($bloqueados, $estados)) $errores[] = "$lugar.bloqueados: no son opciones de '{$c['nombre']}': " . implode(', ', array_diff($bloqueados, $estados));
+    if (in_array($inicial, $bloqueados, true)) $errores[] = "$lugar.bloqueados: el estado inicial no puede estar bloqueado, porque no se podría completar el registro";
+    $cambios = [];
+    foreach (array_values($def['cambios']) as $i => $x) {
+        $aqui = "$lugar.cambios." . ($i + 1);
+        if (!is_array($x) || array_diff(array_keys($x), ['codigo', 'nombre', 'de', 'a', 'comentario', 'otraPersona', 'sp'])) {
+            $errores[] = "$aqui: lleva 'codigo', 'nombre', 'de' y 'a', y puede llevar 'comentario', 'otraPersona' y 'sp'";
+            continue;
+        }
+        $de = array_values((array)($x['de'] ?? []));
+        if (!is_string($x['codigo'] ?? null) || !preg_match(IDENTIFICADOR, $x['codigo'])) $errores[] = "$aqui.codigo: solo admite minúsculas sin tilde, números y guion bajo";
+        elseif (in_array($x['codigo'], ACCIONES, true)) $errores[] = "$aqui.codigo: '{$x['codigo']}' ya es un permiso; elegir otro";
+        elseif (in_array($x['codigo'], array_column($cambios, 'codigo'), true)) $errores[] = "$aqui.codigo: '{$x['codigo']}' está repetido";
+        if (empty($x['nombre']) || !is_string($x['nombre'])) $errores[] = "$aqui: falta 'nombre'";
+        if (!$de || array_diff($de, $estados) || !in_array($x['a'] ?? null, $estados, true)) $errores[] = "$aqui: 'de' y 'a' deben ser opciones de '{$c['nombre']}'";
+        elseif (in_array($x['a'], $de, true)) $errores[] = "$aqui: 'a' no puede ser el mismo estado de partida";
+        if (!is_bool($x['comentario'] ?? false) || !is_bool($x['otraPersona'] ?? false)) $errores[] = "$aqui: 'comentario' y 'otraPersona' son true o false";
+        if (isset($x['sp']) && (!is_string($x['sp']) || !preg_match('/^[a-z_][a-z0-9_]{0,62}$/', $x['sp']))) $errores[] = "$aqui.sp: nombre de SP inválido";
+        $cambios[] = ['codigo' => $x['codigo'] ?? '', 'nombre' => $x['nombre'] ?? '', 'de' => $de, 'a' => $x['a'] ?? '',
+            'comentario' => $x['comentario'] ?? false, 'otraPersona' => $x['otraPersona'] ?? false, 'sp' => $x['sp'] ?? null];
+    }
+    if (!$cambios) $errores[] = "$lugar.cambios: está vacío";
+    return ['campo' => $c['nombre'], 'inicial' => $inicial, 'estados' => $estados, 'bloqueados' => $bloqueados, 'cambios' => $cambios];
 }
 
 /** La ficha tiene la pestaña de los adjuntos. */
@@ -732,11 +780,33 @@ function sqlArchivos(array $modulos) {
     return $sql;
 }
 
+/** Reglas de los estados en cada tabla. Un módulo del archivo sin "estados" queda sin ellas; el historial se conserva. */
+function sqlEstados(array $modulos) {
+    $con = array_filter($modulos, function ($m) { return isset($m['estados']); });
+    $sql = $con ? file_get_contents(SP_ESTADOS) . "\n" : '';
+    foreach ($modulos as $codigo => $m) {
+        $hijas = [];
+        foreach ($m['campos'] as $c) if (!esColumna($c)) $hijas[] = "{$codigo}_{$c['nombre']}";
+        if (isset($m['estados'])) {
+            $def = json_encode(array_diff_key($m['estados'], ['cambios' => 1]), JSON_UNESCAPED_UNICODE);
+            $sql .= "SELECT sp_estados_activar('$codigo', '" . str_replace("'", "''", $def) . "', '{" . implode(',', $hijas) . "}');\n";
+        } else {
+            foreach (array_merge([$codigo], $hijas) as $tabla) $sql .= "DROP TRIGGER IF EXISTS sis_estados ON $tabla;\n";
+        }
+    }
+    return $sql;
+}
+
 /** SP propios indicados en la definición que no existen con los parámetros que les pasa la aplicación. */
 function spFaltantes(PDO $datos, array $modulos) {
     $errores = [];
     $stmt = $datos->prepare('SELECT to_regprocedure(?)');
     foreach ($modulos as $codigo => $m) {
+        foreach ($m['estados']['cambios'] ?? [] as $x) {
+            if ($x['sp'] === null) continue;
+            $stmt->execute(["{$x['sp']}(integer)"]);
+            if (!$stmt->fetchColumn()) $errores[] = "modulos.$codigo.estados.{$x['codigo']}: no existe {$x['sp']}(integer) en la base del tenant; su código va en un archivo indicado en 'sql'";
+        }
         foreach ($m['sp'] ?? [] as $accion => $sp) {
             $firma = "$sp(" . PARAMETROS_SP[$accion] . ')';
             $stmt->execute([$firma]);
@@ -792,6 +862,7 @@ class Configuracion {
             'tenant.data_db_password' => DB_PASS,
             'sistema.nombre' => $t['nombre'], 'sistema.version' => '1.0',
             'sistema.moduloInicial' => $t['moduloInicial'],
+            'sistema.basePropia' => 'true', // la base la crea este script: se pueden agregar campos desde el diseño (config/Campos.php)
             'branding.nombre' => $t['nombre'], 'branding.nombreCorto' => $corto,
             'branding.logo' => $t['logo'] ?? 'bi bi-building', 'branding.slogan' => $t['slogan'] ?? '',
             'notificaciones.posicion' => 'top-right', 'notificaciones.duracion' => '5000',
@@ -983,6 +1054,13 @@ class Configuracion {
         }
         $this->actualizar('cfg_modulos', $id, 'sp', json_encode((object)($m['sp'] ?? [])));
         $this->campos($id, $m['campos'], $codigo);
+        // El estado se muestra en el formulario, pero se cambia con sus botones
+        foreach ($m['campos'] as $c) {
+            $campo = $c['tipo'] === 'select' && isset($c['opciones']) ? $this->buscar('cfg_modulo_columnas_formulario', ['modulo_id' => $id, 'nombre' => $c['nombre']]) : null;
+            if (!$campo) continue;
+            if ($c['nombre'] === ($m['estados']['campo'] ?? null)) $this->actualizar('cfg_modulo_columnas_formulario', $campo, 'tipo', 'solo_lectura');
+            else $this->db->prepare("UPDATE cfg_modulo_columnas_formulario SET tipo = 'select' WHERE id = ? AND tipo = 'solo_lectura'")->execute([$campo]); // otro tipo es el que se eligió en el diseño
+        }
 
         $columnas = [['id', 'ID', 80, 'center', true]];
         foreach ($m['campos'] as $c) {
@@ -1168,6 +1246,7 @@ foreach ($def['modulos'] as $codigo => $m) {
     }
     foreach ($m['sp'] ?? [] as $accion => $sp) echo "    $accion usa el SP propio $sp\n";
     if (isset($m['calendario'])) echo "    con calendario por {$m['calendario']['fecha']}\n";
+    if (isset($m['estados'])) echo "    cambios de estado: " . implode(', ', array_column($m['estados']['cambios'], 'codigo')) . '; sin modificar en: ' . (implode(', ', $m['estados']['bloqueados']) ?: 'ninguno') . "\n";
     if (isset($m['ficha'])) echo "    pestañas: " . implode(', ', array_merge(['Listado', 'Registro'], array_column($m['ficha']['pestanas'], 'nombre'))) . "\n";
 }
 if ($def['panel']) {
@@ -1226,7 +1305,7 @@ try {
         $datos = conectarA($t['base']);
     }
     $datos->beginTransaction();
-    $datos->exec($sql . implode("\n", array_map('file_get_contents', SP_GENERICOS)) . "\n" . $def['sql'] . "\n" . sqlAuditoria($def['auditoria'], $pendientes) . sqlArchivos($pendientes));
+    $datos->exec($sql . implode("\n", array_map('file_get_contents', SP_GENERICOS)) . "\n" . $def['sql'] . "\n" . sqlAuditoria($def['auditoria'], $pendientes) . sqlArchivos($pendientes) . sqlEstados($pendientes));
     if ($faltan = spFaltantes($datos, $pendientes)) {
         throw new Exception(implode("\n  - ", $faltan));
     }
@@ -1257,6 +1336,7 @@ try {
     $c->avisos($def['avisos']);
     $c->auditoria($def['auditoria']);
     $c->porModulo('calendario', 'sistema.calendarios', $pendientes);
+    $c->porModulo('estados', 'sistema.estados', $pendientes);
     $c->porModulo('ficha', 'sistema.fichas', $pendientes, true); // sin esta clave, el tenant usa la ventana
 
     $datos->commit();

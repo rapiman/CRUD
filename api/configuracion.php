@@ -18,6 +18,8 @@ header('Expires: 0');
 include_once '../config/TenantConnectionManager.php';
 include_once '../config/SQLQueries.php';
 include_once '../config/Sesion.php';
+include_once '../config/Permisos.php';
+include_once '../config/Diseno.php';
 
 // cfg: Flujo normal - Requiere tenant para obtener configuración
 $tenant_code = $_SERVER['HTTP_X_TENANT_CODE'] ?? $_GET['tenant'] ?? null;
@@ -52,15 +54,9 @@ try {
     $tenant_id = $tenantManager->getTenantId();
     
     // Obtener configuración filtrada por tenant_id
-    $queries = SQLQueries::configuracion_sistema();
-    $stmt = $configDb->prepare($queries['obtener_completa']);
-    $stmt->execute(['tenant_id' => $tenant_id]);
+    $configuracion = Diseno::configuracion($configDb, $tenant_id);
     
-    $result = $stmt->fetch(PDO::FETCH_ASSOC);
-    
-    if ($result && $result['configuracion']) {
-        $configuracion = json_decode($result['configuracion'], true);
-        
+    if ($configuracion) {
         $sesionActual = Sesion::validar($configDb, $tenant_id);
 
         // Agregar info del tenant
@@ -80,6 +76,15 @@ try {
         // ya no de un usuario_id en la URL (cualquiera podía pedir los de otro).
         if ($sesionActual) {
             $usuario_id = $sesionActual['usuario_id'];
+            $configuracion['modulos'] = array_map(['Diseno', 'paraNavegador'], $configuracion['modulos'] ?? []);
+            $administra = (new Permisos())->esSuperAdmin($usuario_id, $tenant_id);
+            $stmt = $configDb->prepare(SQLQueries::diseno()['modulos']);
+            $stmt->execute(['tenant_id' => $tenant_id]);
+            foreach ($stmt->fetchAll(PDO::FETCH_KEY_PAIR) as $codigo => $sp) {
+                if (!isset($configuracion['modulos'][$codigo])) continue;
+                if ($administra) $configuracion['modulos'][$codigo]['disenable'] = true;
+                if ($sp !== '') $configuracion['modulos'][$codigo]['generico'] = true; // guarda con los SP genéricos
+            }
             
             $queriesPermisos = SQLQueries::permisos();
             $stmtPermisos = $configDb->prepare($queriesPermisos['obtener_usuario']);

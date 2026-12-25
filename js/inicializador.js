@@ -23,8 +23,11 @@ class CargadorScripts {
                 'js/leer-excel.js',            // Lectura de archivos .xlsx
                 'js/importar.js',              // Importar registros desde Excel
                 'js/roles.js',                 // Permisos de cada rol
+                'js/modulos.js',               // Módulos del menú: crear, ocultar y eliminar
+                'js/disenador.js',             // Diseño de la pantalla de cada módulo
                 'js/calendario.js',            // Vista de calendario de los módulos con fecha
                 'js/archivos.js',              // Archivos adjuntos a un registro
+                'js/estados.js',               // Estados con aprobación de un registro
                 'js/ficha.js'                  // Ficha del registro con pestañas
             ],
             timeout: 30000,
@@ -84,7 +87,7 @@ class CargadorScripts {
         return new Promise((resolve, reject) => {
             const script = document.createElement('script');
             // 2026-12-21: versión en la URL para que el navegador no use scripts viejos de su caché
-            script.src = src + (src.includes('?') ? '&' : '?') + 'v=20261224s';
+            script.src = src + (src.includes('?') ? '&' : '?') + 'v=20261225p';
             script.async = false;
             
             const timeout = setTimeout(() => {

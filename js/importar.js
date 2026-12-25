@@ -11,7 +11,7 @@ class Importar {
         if (!m?.tieneFormulario || ['usuarios', 'perfil_usuario'].includes(modulo)) return false;
         if (Object.values(modulos).some(o => (o.columnasFormulario || []).some(c => c.type === 'relation-1n' && c.options?.moduloHijo === modulo))) return false;
         const sirve = c => IMPORTAR_TIPOS.includes(c.type) && (!['select', 'relation-mm'].includes(c.type) || (Array.isArray(c.options) ? c.options.length > 0 : !!c.options));
-        const campos = (m.columnasFormulario || []).filter(c => c.type !== 'solo_lectura' && c.name !== 'id');
+        const campos = (m.columnasFormulario || []).filter(c => c.type !== 'solo_lectura' && c.name !== 'id' && !c.oculto && (!c.bloqueado || c.pedirAlCrear));
         return campos.some(sirve) && campos.every(c => sirve(c) || !c.required) && auth.tienePermiso(modulo, 'ver') && auth.tienePermiso(modulo, 'importar')
             && ['crear', 'editar'].some(a => auth.tienePermiso(modulo, a));
     }

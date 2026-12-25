@@ -71,6 +71,7 @@ class Calendario {
                 `<span><span class="panel-punto" style="background:${panelInicio.color(i)}"></span>${h(o.text)}</span>`).join('')}</div>
             <div class="calendario"><div class="text-center text-muted p-5"><div class="spinner-border" role="status"></div><div class="mt-2">Cargando el calendario...</div></div></div></div>`;
         document.querySelectorAll('[data-modulo]').forEach(i => i.classList.toggle('active', i.dataset.modulo === modulo));
+        window.ficha?.dibujarListado();
         try {
             await panelInicio.cargar(CALENDARIO_LIBRERIA);
         } catch (error) {
@@ -114,7 +115,7 @@ class Calendario {
             eventDisplay: 'block',
             eventTimeFormat: { hour: '2-digit', minute: '2-digit', hour12: false },
             defaultTimedEventDuration: { minutes: def.minutos || 30 },
-            eventStartEditable: auth.tienePermiso(modulo, 'editar'),
+            eventStartEditable: auth.tienePermiso(modulo, 'editar') && !modalManager.debeExcluirCampo(def.fecha, modulo, true),
             eventDurationEditable: false,
             events: info => this.eventos(modulo, def, conHora, info),
             eventDidMount: ({ el, event }) => {
@@ -145,6 +146,7 @@ class Calendario {
             const titulo = def.titulo.map(c => fila[c]).filter(v => v !== null && v !== undefined && v !== '').join(' · ') || `#${fila.id}`;
             return {
                 id: String(fila.id), title: titulo, start: inicio, allDay: !conHora,
+                ...(window.estados.bloqueado(modulo, fila) && { startEditable: false }),
                 extendedProps: {
                     color: colores.length ? panelInicio.color(i) : panelInicio.color(0),
                     detalle: [conHora ? inicio.slice(11) : '', titulo, colores[i]?.text].filter(Boolean).join(' · ')

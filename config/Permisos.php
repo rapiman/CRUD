@@ -6,6 +6,8 @@ require_once __DIR__ . '/Sesion.php';
 class Permisos {
     const ACCIONES = ['ver', 'crear', 'editar', 'eliminar', 'exportar', 'importar', 'compartir', 'avanzado', 'auditoria']; // compartir y avanzado son de los filtros
 
+    const CAMBIAN = ['crear', 'editar', 'eliminar', 'importar'];
+
     private $configConnection;
 
     public function __construct() {
@@ -38,6 +40,8 @@ class Permisos {
      */
     public function verificarPermiso($usuario_id, $modulo, $accion, $tenant_id) {
         try {
+            if (in_array($accion, self::CAMBIAN, true) && $this->soloConsulta($modulo, $tenant_id)) return false;
+
             // 1️⃣ Obtener rol_id del usuario (usando el SP sp_get_usuario_rol)
             $qUsuarios = SQLQueries::usuarios();
             $stmt = $this->configConnection->prepare($qUsuarios['rol_id']);
@@ -68,6 +72,13 @@ class Permisos {
             error_log("Error verificando permiso: " . $e->getMessage());
             return false;
         }
+    }
+
+    /** Módulos que nadie puede cambiar desde aquí, tampoco un super administrador: cfg_sistema, clave sistema.soloConsulta, ["sales"]. js/auth.js hace lo mismo. */
+    private function soloConsulta($modulo, $tenant_id) {
+        $stmt = $this->configConnection->prepare(SQLQueries::permisos()['solo_consulta']);
+        $stmt->execute(['tenant_id' => $tenant_id]);
+        return in_array(str_replace('-', '_', (string)$modulo), json_decode((string)$stmt->fetchColumn(), true) ?: [], true);
     }
 
     /**

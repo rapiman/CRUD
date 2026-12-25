@@ -239,12 +239,16 @@ class TableManager {
 					console.log(`✅ Datos cargados para tabla: ${tableId}`, data);
 					if (!this.tables[tableId]) return; // se abrió otro módulo antes de que llegaran los datos
 					this.tables[tableId].dataLoaded = true;
+					// Se eliminó lo único que quedaba en la última página: se muestra la que ahora es la última
+					const $lista = $(`#${tableId}`), { totalRows, pageSize } = $lista.bootstrapTable('getOptions');
+					if (totalRows > 0 && this.tables[tableId].consulta?.offset >= totalRows) $lista.bootstrapTable('selectPage', Math.ceil(totalRows / pageSize));
 					setTimeout(() => {
 						this.inicializarTooltips();
 					}, 100);
 				},
 				onLoadError: (status, jqXHR) => {
 					console.error(`❌ Error cargando tabla ${tableId}:`, status, jqXHR);
+					if (!parametros && window.ficha) window.ficha.porElegir = null;
 					if (window.mostrarNotificacion) {
 						// cfg: Mostrar mensaje detallado del servidor si existe
 						let mensajeError = `Error cargando datos para ${modulo}`;
@@ -265,7 +269,7 @@ class TableManager {
 				},
 				onClickRow: (fila) => { if (!parametros) window.ficha?.elegir(modulo, fila.id); },
 				onPostBody: () => {
-					if (!parametros) window.ficha?.marcarElegido();
+					if (!parametros) window.ficha?.alCargarListado();
 					if (window.inlineEditor && window.inlineEditor.moduloTieneEdicionInline(modulo)) {
 						window.inlineEditor.aplicarEdicionInline(tableId, modulo);
 					}
@@ -308,7 +312,13 @@ class TableManager {
         return columns.map(column => {
             const col = { ...column };
             
-            if (col.field === 'descripcion') {
+            const campo = window.configManager?.getCamposConfig(modulo).find(c => c.name === col.field);
+            
+            if (campo?.validations?.formato || campo?.validations?.decimales !== undefined) {
+                col.formatter = (value) => formatoNumero(campo, value) ?? '';
+            } else if (col.field === window.estados?.definicion(modulo)?.campo) {
+                col.formatter = (value) => window.estados.celda(modulo, value);
+            } else if (col.field === 'descripcion') {
                 col.formatter = (value) => this.descripcionFormatter(value);
             } else if (col.field === 'created_at') {
                 col.formatter = (value) => this.fechaFormatter(value);
@@ -336,8 +346,10 @@ class TableManager {
 				col.formatter = window.formatearCeldaImagen;
             } else {
                 // Sin formato propio: se usa el tipo del campo en el formulario
-                const tipo = window.configManager?.getCamposConfig(modulo).find(c => c.name === col.field)?.type;
-                if (tipo === 'checkbox') {
+                const tipo = campo?.type;
+                if (tipo === 'file') {
+                    col.formatter = window.formatearCeldaImagen;
+                } else if (tipo === 'checkbox') {
                     col.formatter = (value) => this.booleanoFormatter(value);
                 } else if (tipo === 'date' || tipo === 'datetime' || tipo === 'datetime-local') {
                     col.formatter = (value) => this.fechaCampoFormatter(value);
@@ -497,7 +509,7 @@ class TableManager {
 
    operateFormatter(row, modulo) {
 		const acciones = window.configManager ? 
-			window.configManager.getAccionesModulo(modulo) : 
+			window.configManager.getAccionesModulo(modulo, row) : 
 			[
 				{ id: 'editar', nombre: 'Editar', icono: 'bi bi-pencil-square', clase: 'btn-warning' },
 				{ id: 'eliminar', nombre: 'Eliminar', icono: 'bi bi-trash3', clase: 'btn-danger' }
@@ -1035,6 +1047,7 @@ function cargarPrimeraTabla() {
 }
 // filtro: { titulo, parametros } cuando el listado se abre desde el panel de inicio
 function cargarModuloMenu(modulo, filtro = null) {
+    if (window.disenador?.salir(() => cargarModuloMenu(modulo, filtro))) return; // primero: puede haber un registro abierto debajo
     if (window.ficha?.salir(() => cargarModuloMenu(modulo, filtro))) return;
     if (window.roles?.salir(() => cargarModuloMenu(modulo, filtro))) return;
     console.log(`📂 Cargando módulo: ${modulo}`);
@@ -1050,6 +1063,10 @@ function cargarModuloMenu(modulo, filtro = null) {
     }
     if (modulo === 'roles') {
         window.roles.abrir();
+        return;
+    }
+    if (modulo === 'modulos') {
+        window.modulos.abrir();
         return;
     }
     
@@ -1427,6 +1444,7 @@ window.formatearCeldaImagen = function(value, row, index, field) {
         return '<span class="text-muted">-</span>';
     }
     
+    value = window.generadorHTML.escaparHTML(value);
     return `<img src="${value}" 
                  class="img-thumbnail" 
                  style="max-width: 50px; max-height: 50px; object-fit: cover; cursor: pointer;"

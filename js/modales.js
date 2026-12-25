@@ -125,7 +125,7 @@ class ModalManager {
             console.log('📋 Campos config encontrados:', camposConfig.length, 'campos');
             
             await this.cargarDatosDependientes(modulo, camposConfig);
-            const formularioHTML = this.generarFormulario(camposConfig);
+            const formularioHTML = this.generarFormulario(await this.fijarBloqueados(modulo, camposConfig, null, null));
             
             this.mostrarModal(titulo, formularioHTML);
             this.configurarEventosGuardar();
@@ -203,8 +203,7 @@ class ModalManager {
 			}
 			
 			await this.cargarDatosDependientes(modulo, camposConfig);
-			const camposVisibles = camposConfig.filter(campo => !this.debeExcluirCampo(campo.name, modulo, id));
-			const formularioHTML = this.generarFormulario(camposVisibles, registro);
+			const formularioHTML = this.generarFormulario(await this.fijarBloqueados(modulo, camposConfig, registro, id), registro);
 			
 			this.mostrarModal(titulo, formularioHTML);
 			this.configurarEventosGuardar();
@@ -260,7 +259,7 @@ class ModalManager {
 			
 			const nombreModulo = this.getNombreModulo(modulo);
 			const titulo = `Detalle de ${nombreModulo} #${id}`;
-			const camposConfig = this.camposDetalle(modulo);
+			const camposConfig = this.camposDetalle(modulo).filter(c => !c.oculto);
 			
 			if (!camposConfig || camposConfig.length === 0) {
 				throw new Error(`No hay configuración de campos para el módulo: ${modulo}`);
@@ -285,6 +284,23 @@ class ModalManager {
 			console.error('❌ Error al cargar detalles:', error);
 			mostrarNotificacion('Error al cargar detalles: ' + error.message, 'error');
 		}
+	}
+
+	/** El diseño no deja cambiar este campo. Algunos se llenan solo al crear. */
+	bloqueado(campo, id) { return !!campo.bloqueado && (!!id || !campo.pedirAlCrear); }
+
+	/** Campos del formulario. Los que el diseño dejó de solo lectura llevan en "fijo" lo que se muestra en vez del control. */
+	async fijarBloqueados(modulo, campos, registro, id) {
+		const detalle = { ...registro };
+		for (const c of campos.filter(c => this.bloqueado(c, id))) {
+			if (!id) detalle[c.name] = c.type.startsWith('relation-') ? [] : c.type === 'checkbox' ? ['true', '1', true].includes(c.default) : c.default;
+			else if (c.type === 'relation-1n') detalle[c.name] = await this.filasHijasDetalle(modulo, c, id);
+			else if (c.type === 'relation-mm') detalle[c.name] = await this.itemsRelacionadosMM(modulo, c, id);
+			const molde = document.createElement('template');
+			molde.innerHTML = this.generarVistaDetalle([c], detalle);
+			c.fijo = molde.content.querySelector('.col-md-6')?.innerHTML ?? '';
+		}
+		return campos.filter(c => c.fijo || !this.debeExcluirCampo(c.name, modulo, id));
 	}
 
 	// Campos que se muestran de un registro. Los módulos sin formulario usan las columnas de su lista
@@ -316,7 +332,7 @@ class ModalManager {
 			return opcion ? opcion.text : valor;
 		}
 		if (['date', 'datetime', 'datetime-local'].includes(campo.type)) return this.tableManager.fechaCampoFormatter(valor);
-		return valor;
+		return formatoNumero(campo, valor) ?? valor;
 	}
 
 	// Generar HTML para vista de detalle (solo lectura)
@@ -345,12 +361,13 @@ class ModalManager {
 			} else if (campo.type === 'file') {
 				// Mostrar imagen grande si existe
 				if (valor && valor !== 'null' && valor !== '') {
+					const imagen = texto(valor);
 					html += `
 						<div class="mt-2">
-							<img src="${valor}" 
+							<img src="${imagen}" 
 								 class="img-thumbnail d-block" 
 								 style="max-width: 100%; max-height: 300px; object-fit: contain; cursor: pointer;"
-								 onclick="verImagenCompleta('${valor}')"
+								 onclick="verImagenCompleta('${imagen}')"
 								 title="Click para ver en grande">
 						</div>
 					`;
@@ -373,13 +390,13 @@ class ModalManager {
 			} else if (campo.type === 'textarea') {
 				html += `<div class="form-control-plaintext" style="white-space: pre-wrap;">${texto(valor) || '<span class="text-muted">Sin descripción</span>'}</div>`;
 				
-			} else if (campo.name.includes('precio')) {
+			} else if (campo.name.includes('precio') && formatoNumero(campo, valor) === null) {
 				// Formatear precios
 				const precioFormateado = valor ? `$ ${Number(valor).toLocaleString('es-CL')}` : '$0';
 				html += `<div class="form-control-plaintext fw-bold">${precioFormateado}</div>`;
 				
 			} else if (campo.type === 'relation-mm') {
-				const nombres = (valor || []).map(item => texto(item[campo.options?.campoNombre || 'nombre'])).join(', ');
+				const nombres = (valor || []).map(item => texto(item[campo.options?.mostrar || campo.options?.campoNombre || 'nombre'])).join(', ');
 				html += `<div class="form-control-plaintext">${nombres || '<span class="text-muted">Ninguno</span>'}</div>`;
 
 			} else {
@@ -445,7 +462,7 @@ class ModalManager {
             const respuesta = await this.api.listar(config.modulo, 1, 10000);
             return respuesta.data.map(item => ({
                 value: item[config.campoId || 'id'],
-                text: item[config.campoNombre || 'nombre']
+                text: item[config.mostrar || config.campoNombre || 'nombre']
             }));
         } catch (error) {
             mostrarNotificacion(`No se pudieron cargar las opciones de "${campo.label}": ${error.message}`, 'warning');
@@ -502,7 +519,7 @@ class ModalManager {
 		
 		// Buscar campos de tipo relation-mm
 		const camposRelacionMM = moduloConfig.columnasFormulario.filter(
-			campo => campo.type === 'relation-mm'
+			campo => campo.type === 'relation-mm' && !this.debeExcluirCampo(campo.name, modulo, this.currentId)
 		);
 		
 		if (camposRelacionMM.length === 0) {
@@ -543,10 +560,11 @@ class ModalManager {
 			try {
 				const selector = new RelationMMSelector(containerId, {
 					modulo: campo.options?.modulo || 'categorias',
+					titulo: this.tituloRelacion(modulo, campo),
 					nombreSingular: campo.options?.nombreSingular || 'Item',
 					nombrePlural: campo.options?.nombrePlural || 'Items',
 					campoId: campo.options?.campoId || 'id',
-					campoNombre: campo.options?.campoNombre || 'nombre',
+					campoNombre: campo.options?.mostrar || campo.options?.campoNombre || 'nombre',
 					itemsSeleccionados: itemsSeleccionados,
 					itemsPorPagina: campo.options?.itemsPorPagina || 10
 				});
@@ -561,9 +579,14 @@ class ModalManager {
 		}
 	}
 
+	// En las bases propias y los módulos con diseño, el nombre del campo es el que se eligió en el diseño
+	tituloRelacion(modulo, campo) {
+		return window.CONFIGURACION_SISTEMA?.sistema?.basePropia === 'true' || window.CONFIGURACION_SISTEMA?.modulos?.[modulo]?.disenado ? `${window.generadorHTML.escaparHTML(campo.label)}${campo.required ? ' <span class="text-danger">*</span>' : ''}` : null;
+	}
+
 	// Filas del otro módulo asociadas a un registro. Si no se pueden listar, quedan con su número.
 	async itemsRelacionadosMM(modulo, campo, id) {
-		const { modulo: otro, campoId = 'id', campoNombre = 'nombre' } = campo.options || {};
+		const { modulo: otro, campoId = 'id', campoNombre: propio = 'nombre', mostrar: campoNombre = propio } = campo.options || {};
 		const ids = (await this.api.request({ module: modulo, relation_mm: campo.name, parent_id: id })).data;
 		if (ids.length === 0) return [];
 		let filas = [];
@@ -596,7 +619,7 @@ class ModalManager {
 		
 		// Buscar campos de tipo relation-1n
 		const camposRelacion1N = moduloConfig.columnasFormulario.filter(
-			campo => campo.type === 'relation-1n'
+			campo => campo.type === 'relation-1n' && !this.debeExcluirCampo(campo.name, modulo, this.currentId)
 		);
 		
 		if (camposRelacion1N.length === 0) {
@@ -660,7 +683,7 @@ class ModalManager {
 			
 			// Crear instancia del editor
 			try {
-				const editor = new RelationOneToMany(containerId, { ...campo.options, guardarJunto: !!this.prefijo });
+				const editor = new RelationOneToMany(containerId, { ...campo.options, guardarJunto: !!this.prefijo, titulo: this.tituloRelacion(modulo, campo) });
 				
 				// Desde ya, no después: guardar antes de que se dibujen enviaría la lista vacía
 				editor.setData(itemsExistentes);
@@ -677,7 +700,9 @@ class ModalManager {
 
     // Generar HTML del formulario
     generarFormulario(camposConfig, datos = null) {
-        return window.generadorHTML.generarFormularioHTML(camposConfig, datos);
+        // Quitar una imagen solo lo entienden los SP genéricos
+        const quitable = !!window.CONFIGURACION_SISTEMA?.modulos?.[this.currentModulo]?.generico;
+        return window.generadorHTML.generarFormularioHTML(camposConfig.map(c => c.type === 'file' && !c.required ? { ...c, quitable } : c), datos);
     }
 
     // Generar HTML para cada tipo de campo
@@ -800,8 +825,8 @@ class ModalManager {
 							usuarioActual.nombre_completo = `${usuarioActual.nombre || ''} ${usuarioActual.apellido || ''}`.trim();
 						}
 						
-						// Guardar usuario actualizado en localStorage
-						localStorage.setItem('usuario', JSON.stringify(usuarioActual));
+						// En la sesión guardada, que es de donde se lee
+						auth.actualizarDatosSesion(usuarioActual);
 						
 						// Actualizar el header del usuario si existe la función
 						if (typeof actualizarHeaderUsuario === 'function') {
@@ -854,7 +879,7 @@ class ModalManager {
 			
 		} catch (error) {
 			console.error('❌ Error guardando registro:', error);
-			mostrarNotificacion('Error al guardar el registro: ' + error.message, 'error');
+			mostrarNotificacion('Error al guardar el registro: ' + panelInicio.escapar(error.message), 'error');
 			
 			// Restaurar botón en caso de error
 			botonGuardar.innerHTML = textoOriginal;
@@ -895,6 +920,8 @@ class ModalManager {
 					// Hay un archivo nuevo subido
 					formData[campo.name] = pathField.value;
 					console.log(`✅ Archivo nuevo agregado: ${campo.name} = ${pathField.value}`);
+				} else if (document.getElementById(`${this.prefijo}${campo.name}_quitar`)?.checked) {
+					formData[campo.name] = '';
 				} else {
 					// No hay archivo nuevo - SIEMPRE enviar null
 					// El backend usa COALESCE para mantener el valor anterior en updates
@@ -953,6 +980,8 @@ class ModalManager {
 	}
     // Nuevo método para determinar qué campos excluir
     debeExcluirCampo(nombreCampo, modulo, esEdicion) {
+        const definido = window.CONFIGURACION_SISTEMA.modulos[modulo]?.columnasFormulario?.find(c => c.name === nombreCampo);
+        if (definido?.oculto || (definido && this.bloqueado(definido, esEdicion))) return 'No está en el diseño para esta persona';
         const exclusiones = {
             // Para todos los módulos en actualización
             '*': {
@@ -1028,6 +1057,13 @@ class ModalManager {
                     this.enfocarCampo(campo.name);
                     return false;
                 }
+            }
+            // Un correo mal escrito, un número fuera de su límite o a medio escribir. Lo que ya estaba guardado así no se reclama
+            const control = this.campoFormulario(campo.name)[0], v = control?.validity;
+            if (v && !v.valid && !v.valueMissing && (v.badInput || control.value !== control.defaultValue)) {
+                mostrarNotificacion(`${campo.label}: ${control.validationMessage}`, 'warning');
+                this.enfocarCampo(campo.name);
+                return false;
             }
         }
         

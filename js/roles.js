@@ -11,9 +11,9 @@ class Roles {
         window.addEventListener('beforeunload', e => { if (this.sinGuardar()) e.preventDefault(); });
     }
 
-    itemMenu(clase) {
+    itemMenu(clase, grupo = '') {
         if (!auth.obtenerSesion()?.es_super_admin) return '';
-        return `<a href="#" class="${clase}" data-modulo="roles" onclick="cargarModuloMenu('roles'); document.getElementById('sidebar-wrapper')?.classList.remove('show');
+        return `<a href="#" class="${clase}" data-modulo="roles" data-grupo="${grupo}" onclick="${grupo ? `cerrarOtrosMenus('${grupo}'); ` : ''}cargarModuloMenu('roles'); document.getElementById('sidebar-wrapper')?.classList.remove('show');
             document.getElementById('navbarContent')?.classList.remove('show'); return false;"><i class="bi bi-shield-lock me-2"></i><span>Roles</span></a>`;
     }
 
@@ -81,7 +81,7 @@ class Roles {
             grupo = m.grupo;
             return `${titulo}<tr><th scope="row">${h(m.nombre)}</th>${columnas.map(a => `<td>${!m.acciones.includes(a) ? '' :
                 `<label><input type="checkbox" class="form-check-input" data-permiso="${h(m.codigo)}" value="${a}" ${fijo || rol.permisos[m.codigo]?.includes(a) ? 'checked' : ''}
-                    aria-label="${h(m.nombre)}: ${ROLES_ACCIONES[a]}"></label>`}</td>`).join('')}</tr>`;
+                    aria-label="${h(m.nombre)}: ${ROLES_ACCIONES[a]}"></label>`}</td>`).join('')}</tr>${this.cambios(m, rol, columnas.length)}`;
         }).join('');
         const personas = !rol.id ? 'Al guardarlo se podrá elegir en Usuarios.'
             : rol.personas.length ? `Lo ${rol.personas.length === 1 ? 'tiene' : 'tienen'}: ${rol.personas.join(', ')}.` : 'Ninguna persona activa lo tiene.';
@@ -125,11 +125,20 @@ class Roles {
         if (deshacer) deshacer.onclick = () => this.mostrar(rol.id ? rol : roles.find(r => !r.es_super_admin) || roles[0]);
     }
 
+    /** Fila con los cambios de estado del módulo, si tiene: cada uno es un permiso. */
+    cambios(m, rol, columnas) {
+        const h = panelInicio.escapar, lista = Object.entries(m.cambios);
+        if (!lista.length) return '';
+        return `<tr class="roles-cambios"><th scope="row">Cambios de estado</th><td colspan="${columnas}">${lista.map(([a, nombre]) =>
+            `<label><input type="checkbox" class="form-check-input" data-permiso="${h(m.codigo)}" value="${h(a)}" ${rol.es_super_admin || rol.permisos[m.codigo]?.includes(a) ? 'checked' : ''}> ${h(nombre)}</label>`).join('')}</td></tr>`;
+    }
+
     /** Sin ver el módulo, lo demás no sirve: marcar otra acción marca Ver, y quitar Ver quita las demás. */
     marcar(casilla) {
-        const fila = casilla.closest('tr'), ver = fila.querySelector('[value=ver]');
+        const delModulo = [...this.contenedor.querySelectorAll('[data-permiso]')].filter(i => i.dataset.permiso === casilla.dataset.permiso);
+        const ver = delModulo.find(i => i.value === 'ver');
         if (casilla.checked) ver.checked = true;
-        else if (casilla === ver) fila.querySelectorAll('input').forEach(i => { i.checked = false; });
+        else if (casilla === ver) delModulo.forEach(i => { i.checked = false; });
     }
 
     /** Listas de otros módulos que le saldrán vacías al crear o editar. */

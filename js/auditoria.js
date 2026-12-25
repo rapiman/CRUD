@@ -120,13 +120,13 @@ class Auditoria {
     fila(f, nombres, enOperacion) {
         const h = panelInicio.escapar, modulo = this.modulos()[f.modulo];
         const [accion, color] = AUDITORIA_ACCIONES[f.accion] || [f.accion, 'secondary'];
-        const que = !f.modulo ? '' : f.registro_id ? `${f.modulo === 'roles' ? 'Rol' : modulo?.singular || f.modulo} ${f.registro ? `${f.registro} (#${f.registro_id})` : `#${f.registro_id}`}` : modulo?.plural || f.modulo;
+        const que = !f.modulo ? '' : f.modulo === 'diseno' ? `Diseño de ${f.registro}` : f.registro_id ? `${f.modulo === 'roles' ? 'Rol' : modulo?.singular || f.modulo} ${f.registro ? `${f.registro} (#${f.registro_id})` : `#${f.registro_id}`}` : modulo?.plural || f.modulo;
         const d = f.detalle || {};
         const detalle = f.accion === 'exportar' ? `${d.filas} registros${d.busqueda ? `, con la búsqueda "${d.busqueda}"` : ''}${d.filtrado ? ', con un filtro' : ''}` : f.accion === 'importar' ? `${d.creados} creados y ${d.actualizados} actualizados${d.archivo ? `, del archivo ${d.archivo}` : ''}` : d.motivo || d.navegador || '';
         return `<article class="auditoria-fila">
             <header><span class="badge text-bg-${color}">${h(accion)}</span> <strong>${h(que)}</strong>
                 <span class="auditoria-quien">${h(f.usuario)}${f.rol ? ` (${h(f.rol)})` : ''}, ${h(f.fecha)}${f.origen === 'pantalla' ? '' : `, desde la ${h(f.origen)}`}${f.ip ? `, IP ${h(f.ip)}` : ''}</span>
-                ${enOperacion || !['crear', 'modificar', 'eliminar', 'importar'].includes(f.accion) || ['usuarios', 'roles'].includes(f.modulo) ? '' : `<button type="button" class="btn btn-sm btn-link" data-operacion="${f.operacion_id}">Ver la operación</button>`}</header>
+                ${enOperacion || !['crear', 'modificar', 'eliminar', 'importar'].includes(f.accion) || ['usuarios', 'roles', 'diseno'].includes(f.modulo) ? '' : `<button type="button" class="btn btn-sm btn-link" data-operacion="${f.operacion_id}">Ver la operación</button>`}</header>
             ${detalle ? `<p class="mb-0 text-muted">${h(detalle)}</p>` : ''}${this.cambios(f, nombres)}</article>`;
     }
 
@@ -146,6 +146,7 @@ class Auditoria {
     }
 
     etiqueta(modulo, nombre) {
+        if (modulo === 'diseno') return nombre;
         if (modulo === 'roles' && nombre !== 'nombre') return `Permisos en ${this.modulos()[nombre]?.plural || nombre}`;
         return this.campo(modulo, nombre)?.label
             || (this.modulos()[modulo]?.columnasTablas || []).find(c => c.field === nombre)?.title

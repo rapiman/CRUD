@@ -10,6 +10,7 @@ require_once '../config/TenantConnectionManager.php';
 require_once '../config/SQLQueries.php';
 require_once '../config/Sesion.php';
 require_once '../config/Permisos.php';
+require_once '../config/Diseno.php';
 require_once '../config/Auditoria.php';
 
 const POR_PAGINA = 50;
@@ -49,9 +50,7 @@ try {
         $fallar(403, 'No tiene permiso para ver esta auditoría');
     }
 
-    $stmt = $config->prepare(SQLQueries::configuracion_sistema()['obtener_completa']);
-    $stmt->execute(['tenant_id' => $tenantId]);
-    $sistema = json_decode((string)$stmt->fetchColumn(), true);
+    $sistema = Diseno::configuracion($config, $tenantId);
     $stmt = $config->prepare(SQLQueries::auditoria()['zona']);
     $stmt->execute(['tenant_id' => $tenantId]);
     $zona = new DateTimeZone($stmt->fetchColumn() ?: 'America/Santiago');
@@ -68,6 +67,9 @@ try {
     $hayMas = count($filas) > POR_PAGINA;
     $filas = array_slice($filas, 0, POR_PAGINA);
     foreach ($filas as &$f) {
+        $ocultas = Diseno::clavesOcultas($sistema['modulos'][$f['modulo']] ?? []);
+        if (isset($ocultas['nombre'])) $f['registro'] = null; // el título de cada fila es su nombre
+        foreach (['antes', 'despues'] as $lado) $f[$lado] = array_diff_key((array)$f[$lado], $ocultas);
         $f['fecha'] = (new DateTimeImmutable($f['fecha']))->setTimezone($zona)->format('d-m-Y H:i:s');
     }
     unset($f);

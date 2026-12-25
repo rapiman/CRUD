@@ -48,9 +48,7 @@ try {
         return $stmt;
     };
 
-    $stmt = $db->prepare(SQLQueries::configuracion_sistema()['obtener_completa']);
-    $stmt->execute(['tenant_id' => $tenantId]);
-    $config = json_decode((string)$stmt->fetchColumn(), true)['modulos'][$modulo] ?? null;
+    $config = Diseno::configuracion($db, $tenantId)['modulos'][$modulo] ?? null;
     if (!$config) $fallar(400, 'Módulo no válido');
     $codigo = str_replace('-', '_', $modulo);
     $campos = Filtros::campos($tm->getDataConnection(), $codigo, $config);

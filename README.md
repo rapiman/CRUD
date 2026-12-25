@@ -4,6 +4,15 @@ Aplicación web para administrar registros de varios negocios (tenants) con una 
 
 Usa PHP, PostgreSQL y Bootstrap. Para instalarla, seguir [INSTALAR.md](INSTALAR.md).
 
+## Qué incluye
+
+- Listados con filtros guardados, calendario, exportación a Excel e importación desde Excel.
+- Registro en pestañas, con sus datos, archivos adjuntos, registros relacionados e historial de cambios.
+- Estados con aprobación: qué cambios admite cada registro, quién puede hacerlos y cuándo deja de modificarse.
+- Diseñador de pantalla: orden, nombres y visibilidad de campos, columnas y pestañas, para todos o por rol.
+- Campos y módulos nuevos desde la pantalla, con listas, tablas de filas y campos calculados.
+- Roles y permisos por módulo, panel de inicio, avisos por correo y auditoría.
+
 ## Licencia
 
 Copyright (C) 2026 Juan Pablo Rapiman Risco

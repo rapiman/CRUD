@@ -10,6 +10,7 @@ header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Tenant-Code
 include_once '../config/TenantConnectionManager.php';
 include_once '../config/SQLQueries.php';
 include_once '../config/CrudGenerico.php';
+include_once '../config/ConConsultas.php';
 include_once '../config/Permisos.php';
 include_once '../config/Sesion.php';
 include_once '../config/Panel.php';
@@ -116,16 +117,10 @@ class ApiRouter {
 
     private function loadValidModules() {
         // Cargar módulos desde configuraciones_db
-        $queries = SQLQueries::configuracion_sistema();
-        $stmt = $this->configDb->prepare($queries['obtener_completa']);
-        $stmt->execute(['tenant_id' => $this->tenant_id]);
-        $result = $stmt->fetch(PDO::FETCH_ASSOC);
-        
-        if (!$result || !$result['configuracion']) {
+        $config = Diseno::configuracion($this->configDb, $this->tenant_id);
+        if (!$config) {
             throw new Exception('Error crítico: No se pudo cargar la configuración del sistema');
         }
-        
-        $config = json_decode($result['configuracion'], true);
         
         if (!isset($config['modulos']) || !is_array($config['modulos'])) {
             throw new Exception('Error crítico: Configuración de módulos inválida');
@@ -186,7 +181,9 @@ class ApiRouter {
         $value = $input['value'];
         $isNumeric = $input['isNumeric'];
         
-        if (!$this->esEditableInline($this->module, $field)) {
+        $definido = array_column($this->moduloConfig[$this->module]['columnasFormulario'] ?? [], null, 'name')[$field] ?? null;
+        $ajeno = isset(Diseno::clavesOcultas($this->moduloConfig[$this->module])[$field]) || ($definido && !Diseno::seEscribe($definido, false));
+        if ($ajeno || !$this->esEditableInline($this->module, $field)) {
             $this->sendResponse(403, "Campo '$field' no es editable inline");
             return;
         }
@@ -218,7 +215,7 @@ class ApiRouter {
             
         } catch (PDOException $e) {
             error_log("Error inline update: " . $e->getMessage());
-            $this->sendResponse(500, 'Error actualizando campo: ' . Errores::mensaje($e));
+            $this->responderErrorGuardado('Error actualizando campo: ', $e);
         }
     }
 
@@ -331,7 +328,7 @@ class ApiRouter {
             } else {
                 $stmt = $this->dataDb->prepare($queriesModule['listar']);
                 $stmt->execute();
-                $data = $this->completarUsuarios($stmt->fetchAll(PDO::FETCH_ASSOC));
+                $data = $this->sinOcultos($this->completarUsuarios($stmt->fetchAll(PDO::FETCH_ASSOC)));
             }
 
             // Listado abierto desde el panel de inicio o la campana: solo los registros de ese bloque o aviso
@@ -498,6 +495,7 @@ class ApiRouter {
                 $data = $stmt->fetch(PDO::FETCH_ASSOC);
                 
                 if ($data) {
+                    $data = $this->sinOcultos([$data])[0];
                     $this->sendResponse(200, 'Registro obtenido', [
                         'data' => $data
                     ]);
@@ -515,7 +513,7 @@ class ApiRouter {
                 
                 $stmt = $this->dataDb->prepare($query);
                 $stmt->execute();
-                $allData = $this->completarUsuarios($stmt->fetchAll(PDO::FETCH_ASSOC));
+                $allData = $this->sinOcultos($this->completarUsuarios($stmt->fetchAll(PDO::FETCH_ASSOC)));
                 
                 // Buscar el registro por ID
                 $data = null;
@@ -575,6 +573,9 @@ class ApiRouter {
             }
             error_log("Error al guardar: " . $e->getMessage());
             $this->responderErrorGuardado('Error al guardar: ', $e);
+        } catch (InvalidArgumentException $e) {
+            $this->dataDb->rollBack();
+            $this->sendResponse(400, $e->getMessage());
         }
     }
 
@@ -636,11 +637,15 @@ class ApiRouter {
             }
             error_log("Error de creación: " . $e->getMessage());
             $this->responderErrorGuardado('Error al crear registro: ', $e);
+        } catch (InvalidArgumentException $e) {
+            $this->dataDb->rollBack();
+            $this->sendResponse(400, $e->getMessage());
         }
     }
 
     /** Crea con la consulta del módulo en SQLQueries.php, junto con sus relaciones. La transacción la abre quien llama. */
     private function crearConConsulta($query, array $data) {
+        $data = ConConsultas::completar($this->dataDb, $this->module, $this->moduloConfig[$this->module], $query, null, $data);
         $relacionesMM = [];
         $relaciones1N = [];
         $camposMM = [];
@@ -699,6 +704,7 @@ class ApiRouter {
 
     /** Actualiza con la consulta del módulo. Las filas hijas no se tocan. La transacción la abre quien llama. */
     private function actualizarConConsulta($query, $id, array $data) {
+        $data = ConConsultas::completar($this->dataDb, $this->module, $this->moduloConfig[$this->module], $query, $id, $data);
         $relaciones = [];
         foreach ($this->moduloConfig[$this->module]['relaciones_mm'] ?? [] as $relacion) {
             $campo = $relacion['campo_formulario'];
@@ -727,16 +733,20 @@ class ApiRouter {
         }
 
         // Los nombres de otros módulos se usan solo si la persona puede verlos, como en el formulario
-        $listas = $nombres = [];
+        $listas = $nombres = $tambien = [];
         $permisos = new Permisos();
         foreach ($campos as $nombre => $c) {
             $otro = $c['options']['modulo'] ?? null;
             if (!$otro) continue;
             $nombres[$otro] = $this->moduloConfig[$otro]['plural'] ?? $otro;
-            $listas[$nombre] = $permisos->verificarPermiso($sesion['usuario_id'], $otro, 'ver', $this->tenant_id)
-                ? array_column($this->listarModulo($otro), $c['options']['campoNombre'] ?? 'nombre', $c['options']['campoId'] ?? 'id') : null;
+            $filasOtro = $permisos->verificarPermiso($sesion['usuario_id'], $otro, 'ver', $this->tenant_id) ? $this->listarModulo($otro) : null;
+            $porNombre = $c['options']['campoNombre'] ?? 'nombre';
+            $mostrar = $c['options']['mostrar'] ?? $porNombre;
+            $listas[$nombre] = $filasOtro === null ? null : array_column($filasOtro, $mostrar, $c['options']['campoId'] ?? 'id');
+            // Los que se ven como "código - nombre" también se reconocen por cualquiera de los dos
+            if ($mostrar !== $porNombre) foreach ($filasOtro ?? [] as $f) $tambien[$nombre][$f['id']] = [$f['codigo'] ?? null, $f[$porNombre] ?? null];
         }
-        $importar = new Importar($moduleKey, $modulo, $campos, $listas, $nombres);
+        $importar = new Importar($moduleKey, $modulo, $campos, $listas, $nombres, $tambien);
         $puede = function ($accion) use ($permisos, $sesion) { return $permisos->verificarPermiso($sesion['usuario_id'], $this->module, $accion, $this->tenant_id); };
         $actualiza = $puede('editar') && ($this->generico || isset($consultas['actualizar']));
         $crea = $puede('crear');
@@ -818,7 +828,7 @@ class ApiRouter {
         $sp = $stmt->fetchColumn();
         if ($sp) return (new CrudGenerico($this->dataDb, $codigo, $this->moduloConfig, json_decode($sp, true)))->listar();
         $consulta = method_exists($this->queries, $codigo) ? call_user_func([$this->queries, $codigo])['listar'] ?? null : null;
-        return $consulta ? $this->dataDb->query($consulta)->fetchAll(PDO::FETCH_ASSOC) : [];
+        return $consulta ? $this->sinOcultos($this->dataDb->query($consulta)->fetchAll(PDO::FETCH_ASSOC), $modulo) : [];
     }
 
     private function procesarRelacionMuchosAMuchos($id_principal, $config, $valores_relacionados) {
@@ -867,7 +877,7 @@ class ApiRouter {
 
     private function handleGetRelationMM() {
         try {
-            $ids = $this->relacionadosMM($_GET['relation_mm'], (int)$_GET['parent_id']);
+            $ids = $this->noDisponible($_GET['relation_mm']) ? null : $this->relacionadosMM($_GET['relation_mm'], (int)$_GET['parent_id']);
             if ($ids === null) {
                 $this->sendResponse(404, "No hay configuración de relación muchos a muchos para {$this->module}.{$_GET['relation_mm']}");
                 return;
@@ -877,6 +887,17 @@ class ApiRouter {
             error_log("Error obteniendo relación MM: " . $e->getMessage());
             $this->sendResponse(500, 'Error: ' . Errores::mensaje($e));
         }
+    }
+
+    /** Filas sin los campos que el diseño dejó no disponibles para la persona. */
+    private function sinOcultos(array $filas, $modulo = null) {
+        $ocultas = Diseno::clavesOcultas($this->moduloConfig[$modulo ?? $this->module] ?? []);
+        return $ocultas ? array_map(function ($f) use ($ocultas) { return array_diff_key($f, $ocultas); }, $filas) : $filas;
+    }
+
+    /** El diseño del módulo no deja ver ese campo a la persona. */
+    private function noDisponible($campo) {
+        return isset(Diseno::clavesOcultas($this->moduloConfig[$this->module])[$campo]);
     }
 
     private function procesarRelaciones1N($id_principal, $relaciones) {
@@ -928,6 +949,10 @@ class ApiRouter {
         
         if (!$parentId || !$campo) {
             $this->sendResponse(400, 'Parámetros relation_1n y parent_id requeridos');
+            return;
+        }
+        if ($this->noDisponible($campo)) {
+            $this->sendResponse(404, 'Esa lista no está disponible');
             return;
         }
         
@@ -1077,6 +1102,7 @@ class ApiRouter {
         $query = $queriesModule['actualizar'];
         
         try {
+            $data = ConConsultas::completar($this->dataDb, $this->module, $this->moduloConfig[$this->module], $query, $this->id, $data);
             $relacionesMM = [];
             $relaciones1N = [];
             $camposMM = [];
@@ -1144,6 +1170,8 @@ class ApiRouter {
             }
             error_log("Error de actualización: " . $e->getMessage());
             $this->responderErrorGuardado('Error al actualizar: ', $e);
+        } catch (InvalidArgumentException $e) {
+            $this->sendResponse(400, $e->getMessage());
         }
     }
 

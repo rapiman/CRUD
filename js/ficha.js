@@ -7,12 +7,16 @@ class Ficha {
     constructor() {
         this.pantalla = null; // módulo con ficha cuyo listado (o calendario) está abierto
         this.elegido = null; // registro marcado en ese listado: el que abren las demás pestañas
+        this.porElegir = null; // { indice, id, modo } del registro que se marca cuando cargue su página
         this.pila = []; // fichas abiertas, una sobre otra: { modulo, id, modo, pestana, valores, lista }
         this.form = null;
         this.base = null; // lo que tenía el formulario al abrirse
         this.pedido = 0;
         if (history.state?.ficha) history.replaceState(null, ''); // quedó de antes de recargar la página
         window.addEventListener('popstate', e => this.alRetroceder(e));
+        // Antes que los controles de la barra del listado, que sigue a la vista con un registro abierto
+        document.addEventListener('click', e => this.alUsarBarra(e), true);
+        document.addEventListener('input', e => this.alBuscar(e), true);
         window.addEventListener('beforeunload', e => { if (this.sinGuardar()) e.preventDefault(); });
     }
 
@@ -24,21 +28,34 @@ class Ficha {
 
     /** { titulo, resumen, pestanas } del módulo, o undefined si no tiene registro: solo Listado, y el detalle se ve en la ventana. */
     definicion(modulo) {
-        if (!this.disponible(modulo)) return undefined;
+        // Mi perfil se abre desde el menú sobre cualquier pantalla y no tiene listado: sigue en su ventana
+        if (!this.disponible(modulo) || modulo === 'perfil_usuario') return undefined;
         this.definiciones ??= {};
         if (!(modulo in this.definiciones)) {
             const propia = JSON.parse(window.CONFIGURACION_SISTEMA.sistema.fichas)[modulo];
             const modal = new ModalManager(window.api, window.tableManager);
-            this.definiciones[modulo] = propia || modal.getCamposConfig(modulo).length ? this.completar(propia, modal.camposDetalle(modulo)) : undefined;
+            this.definiciones[modulo] = propia || modal.getCamposConfig(modulo).length ? this.completar(propia, modal.camposDetalle(modulo), CONFIGURACION_SISTEMA.modulos[modulo].disenado) : undefined;
         }
         return this.definiciones[modulo];
     }
 
+    /** Columna del listado donde se ve un campo: dueno_id se ve como dueno_nombre. */
+    mostrada(c) { return c.type === 'select' && c.options?.modulo ? `${c.name.replace(/_id$/, '')}_${c.options.campoNombre || 'nombre'}` : c.name; }
+
     /** Agrega Registro, con los campos que no están en otra pestaña, y un título si no se definió. */
-    completar({ titulo, resumen = [], pestanas = [] } = {}, campos) {
+    completar({ titulo, resumen = [], pestanas = [] } = {}, campos, disenado) {
+        if (disenado) { // el orden es el del diseño, y una pestaña que se queda sin campos no se muestra
+            campos = campos.filter(c => !c.oculto);
+            const orden = campos.map(c => c.name);
+            pestanas = pestanas.map(p => p.campos ? { ...p, campos: orden.filter(c => p.campos.includes(c)) } : p);
+            const mostradas = campos.map(c => this.mostrada(c)); // el encabezado puede nombrar dueno_id o dueno_nombre
+            resumen = resumen.filter(c => orden.includes(c) || mostradas.includes(c));
+        }
+        pestanas = pestanas.filter(p => !p.campos || p.campos.length);
         const aparte = pestanas.flatMap(p => p.campos || []);
         titulo ??= (campos.find(c => c.name === 'nombre') || campos.find(c => ['text', 'select', 'email', 'date', 'datetime-local'].includes(c.type)))?.name;
-        return { titulo, resumen, pestanas: [{ nombre: 'Registro', campos: campos.map(c => c.name).filter(c => !aparte.includes(c)) }, ...pestanas] };
+        const registro = { nombre: 'Registro', campos: campos.map(c => c.name).filter(c => !aparte.includes(c)) };
+        return { titulo, resumen, pestanas: [...(registro.campos.length || !aparte.length ? [registro] : []), ...pestanas] };
     }
 
     get actual() { return this.pila[this.pila.length - 1]; }
@@ -48,30 +65,74 @@ class Ficha {
     pestanasDe(modulo, guardado) {
         const def = this.definicion(modulo);
         if (!def) return [];
-        const pestanas = def.pestanas.filter(p => p.campos || (guardado && (p.archivos || auth.tienePermiso(p.modulo, 'ver'))));
+        const pestanas = def.pestanas.filter(p => p.campos || (guardado && (p.archivos || (auth.tienePermiso(p.modulo, 'ver')
+            && window.configManager.getCamposConfig(p.modulo).some(c => c.name === p.por))))); // sin ese campo, no se puede filtrar por este registro
+        if (guardado && window.estados.definicion(modulo)) pestanas.push({ nombre: 'Estados', estados: true });
         if (guardado && window.auditoria?.disponible(modulo)) pestanas.push({ nombre: 'Historial', historial: true });
-        return pestanas;
+        // El diseño las ordena, les cambia el nombre y las oculta. "clave" es el nombre de la configuración, que no cambia
+        const diseno = CONFIGURACION_SISTEMA.modulos[modulo].pestanas || [], lugar = p => (diseno.findIndex(x => x.clave === p.nombre) + 1) || Infinity;
+        return pestanas.filter(p => diseno.find(x => x.clave === p.nombre)?.visible !== false).sort((a, b) => lugar(a) === lugar(b) ? 0 : lugar(a) - lugar(b))
+            .map(p => { const d = diseno.find(x => x.clave === p.nombre); return { ...p, clave: p.nombre, nombre: d?.nombre || p.nombre, columnas: d?.columnas }; });
     }
 
     // ---------------------------------------------------------------- Listado, la pestaña principal
 
-    /** Al abrir una pantalla: pone las pestañas sobre su listado, o las quita si no es un módulo. */
+    /** Al abrir una pantalla. Las pestañas se dibujan cuando está lista la barra de herramientas, porque van debajo. */
     entrar(modulo) {
         this.pantalla = this.disponible(modulo) ? modulo : null;
-        this.elegido = null;
-        this.dibujarListado();
+        this.elegido = this.porElegir = this.alCargar = null;
+        this.marco?.remove();
     }
 
     dibujarListado() {
-        if (!this.pantalla) return this.marco?.remove();
-        this.crearMarco();
-        this.marco.innerHTML = `<div class="ficha ficha-listado">${this.barra(this.pestanasDe(this.pantalla, true), true)}</div>`;
+        this.marco?.remove();
+        if (!this.pantalla) return;
+        this.colocarMarco();
+        this.marco.innerHTML = `<div>${this.barra(this.pestanasDe(this.pantalla, true), true)}</div>`;
         this.conectarBarra(i => {
             const { id, modo } = this.elegido;
             this.abrir(this.pantalla, id, modo, i);
-        });
+        }, paso => this.recorrerListado(paso));
         this.marcarElegido();
     }
+
+    get tablaListado() { return $(`#${window.tableManager.generarTableId(this.pantalla)}`); }
+
+    /** El listado terminó de cargar: otra página, otra búsqueda, o la tabla se armó de nuevo. */
+    alCargarListado() {
+        if (!this.pantalla || this.pila.length) return;
+        const espera = this.porElegir;
+        this.porElegir = null;
+        if (espera) {
+            const id = espera.id ?? this.tablaListado.bootstrapTable('getData')[espera.indice - this.consultaListado.offset]?.id;
+            this.elegido = id ? { id, modo: espera.modo } : null;
+        }
+        if (this.marco) this.marcarElegido(); else this.dibujarListado();
+        if (espera) this.mostrarElegido();
+        if (this.alCargar?.()) this.alCargar = null; // al salir del diseño se vuelve a la pestaña en que se estaba
+    }
+
+    get consultaListado() { return window.tableManager.tables[window.tableManager.generarTableId(this.pantalla)]?.consulta; }
+
+    /** Primero, anterior, siguiente y último sobre el listado: cambia de página si hace falta. */
+    recorrerListado(paso) {
+        if (this.porElegir) return; // todavía carga la página anterior
+        const lugar = this.lugarEnLista(this.pantalla, this.elegido?.id), tabla = this.tablaListado, { offset, limit } = this.consultaListado;
+        // Sin un registro elegido, Siguiente empieza por el primero de la página
+        const indice = !lugar && paso === 1 ? offset : this.destino(paso, lugar?.indice, tabla.bootstrapTable('getOptions').totalRows);
+        const fila = tabla.bootstrapTable('getData')[indice - offset];
+        if (fila) {
+            this.elegir(this.pantalla, fila.id);
+            this.mostrarElegido();
+        } else this.irAPagina({ indice, modo: 'ver' }, limit);
+    }
+
+    irAPagina(registro, limit) {
+        this.porElegir = registro;
+        this.tablaListado.bootstrapTable('selectPage', Math.floor(registro.indice / limit) + 1);
+    }
+
+    mostrarElegido() { document.querySelector('#contenido-modulo tr.ficha-elegido')?.scrollIntoView({ block: 'nearest' }); }
 
     /** El registro se elige con un clic en su fila. */
     elegir(modulo, id) {
@@ -83,7 +144,7 @@ class Ficha {
     /** Marca la fila del registro elegido. Si ya no está a la vista, por ejemplo en otra página, deja de estar elegido. */
     marcarElegido() {
         if (!this.pantalla || this.pila.length || !this.marco) return;
-        const tabla = $(`#${window.tableManager.generarTableId(this.pantalla)}`);
+        const tabla = this.tablaListado;
         const fila = this.elegido && tabla.data('bootstrap.table') ? tabla.bootstrapTable('getData').findIndex(f => f.id == this.elegido.id) : -1;
         if (fila < 0) this.elegido = null;
         tabla.find('tbody tr').each((i, tr) => { tr.classList.toggle('ficha-elegido', fila >= 0 && Number(tr.dataset.index) === fila); });
@@ -91,11 +152,54 @@ class Ficha {
             b.disabled = !this.elegido;
             b.title = this.elegido ? '' : 'Primero se elige un registro del listado';
         });
+        const total = tabla.data('bootstrap.table') && this.definicion(this.pantalla) ? tabla.bootstrapTable('getOptions').totalRows : 0;
+        this.marcarRecorrido(total ? { indice: fila < 0 ? null : this.consultaListado.offset + fila, total } : null);
+        if (!total) return this.ofrecerEliminar(null);
+        const registro = fila < 0 ? null : tabla.bootstrapTable('getData')[fila], titulo = registro?.[this.definicion(this.pantalla).titulo];
+        this.ofrecerEliminar(this.pantalla, registro, typeof titulo === 'string' && isNaN(titulo) ? titulo : '');
+    }
+
+    // ---------------------------------------------------------------- La barra del listado, con un registro abierto
+
+    /** La barra del listado (o del calendario) abierto, si la pantalla es de un módulo. */
+    get barraListado() { return this.pantalla ? document.querySelector('#contenido-modulo .fixed-table-toolbar') : null; }
+
+    /** Buscar, filtrar, elegir columnas o cambiar de vista vuelve al listado. Nuevo reemplaza al registro abierto, y Actualizar lo vuelve a pedir. */
+    async alUsarBarra(e) {
+        const boton = this.pila.length && e.target.closest?.('button');
+        // Excel, importar, auditoría y abrir la lista de filtros no cambian lo que se ve
+        if (!boton || !this.barraListado?.contains(boton) || boton.matches('.btn-outline-success, .auditoria-boton, .filtros-boton')) return;
+        if (this.sinGuardar()) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (await this.puedeSalir()) boton.click();
+        } else if (boton.name === 'refresh') this.mostrar();
+        else if (boton.matches('.module-toolbar > .btn-primary')) {
+            e.stopImmediatePropagation();
+            const abiertas = this.pila.length;
+            this.pila = [{ modulo: this.pantalla, id: null, modo: 'crear', pestana: 0 }];
+            if (abiertas > 1) this.mover(1 - abiertas);
+            this.mostrar();
+        } else this.salir();
+    }
+
+    async alBuscar(e) {
+        const campo = e.target;
+        if (!this.pila.length || !campo.matches('.search-input') || !this.barraListado?.contains(campo)) return;
+        if (!this.sinGuardar()) return void this.salir();
+        const texto = campo.value;
+        campo.value = this.tablaListado.bootstrapTable('getOptions').searchText || ''; // no se busca hasta que responda
+        if (!await this.puedeSalir()) return;
+        this.salir();
+        campo.value = texto;
+        campo.focus();
+        campo.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
     }
 
     // ---------------------------------------------------------------- Abrir y volver
 
-    abrir(modulo, id, modo = 'ver', pestana = 0) {
+    /** Sin indicar una pestaña se abre la primera; para editar, la primera que tiene campos. */
+    abrir(modulo, id, modo = 'ver', pestana = modo === 'editar' ? Math.max(this.pestanasDe(modulo, true).findIndex(p => p.campos), 0) : 0) {
         this.apilar({ modulo, id, modo, pestana, lista: this.lugarEnLista(modulo, id) });
     }
 
@@ -123,11 +227,13 @@ class Ficha {
             if (await this.puedeSalir()) history.go(nivel - abiertas);
             return;
         }
-        const { modulo, id, modo } = this.pila[0];
+        const { modulo, id, modo, lista } = this.pila[0];
         this.pila.length = nivel;
         if (nivel) return this.mostrar();
         if (id && modulo === this.pantalla) this.elegido = { id, modo };
         this.ocultar();
+        // Se recorrió hasta un registro de otra página: el listado se abre en esa
+        if (id && lista && modulo === this.pantalla && !this.elegido) this.irAPagina({ indice: lista.indice, id, modo }, lista.consulta.limit);
     }
 
     /** Cambia de lugar en el historial sin que cuente como una navegación. */
@@ -162,7 +268,7 @@ class Ficha {
 
     ocultar() {
         this.limpiar();
-        document.getElementById('contenido-modulo').classList.remove('d-none');
+        document.getElementById('contenido-modulo').classList.remove('d-none', 'ficha-abierta');
         this.dibujarListado();
         window.calendario?.vista?.updateSize(); // no se mide bien mientras está oculto
     }
@@ -189,7 +295,47 @@ class Ficha {
         this.volver();
     }
 
-    // ---------------------------------------------------------------- Anterior y siguiente
+    // ---------------------------------------------------------------- Primero, anterior, siguiente y último
+
+    /** Posición a la que lleva un botón. indice es null si no hay un registro elegido. */
+    destino(paso, indice, total) { return paso === 'primero' ? 0 : paso === 'ultimo' ? total - 1 : (indice ?? 0) + paso; }
+
+    recorrido() {
+        const boton = (paso, nombre, icono) => `<button type="button" class="btn btn-sm" data-paso="${paso}" aria-label="${nombre}" title="${nombre}"><i class="bi bi-${icono}"></i></button>`;
+        return `<div class="ficha-recorrer" role="group" aria-label="Recorrer los registros del listado" hidden>
+                ${boton('primero', 'Primero', 'chevron-bar-left')}${boton(-1, 'Anterior', 'chevron-left')}<span></span>${boton(1, 'Siguiente', 'chevron-right')}${boton('ultimo', 'Último', 'chevron-bar-right')}</div>`;
+    }
+
+    /** lugar: { indice, total }, o null si no hay un listado que recorrer. */
+    marcarRecorrido(lugar) {
+        const grupo = this.marco.querySelector('.ficha-recorrer');
+        grupo.hidden = !lugar;
+        if (!lugar) return;
+        const { indice, total } = lugar, alInicio = indice === 0, alFinal = indice === total - 1;
+        grupo.querySelector('span').textContent = `${indice === null ? '–' : indice + 1} de ${total}`;
+        grupo.querySelectorAll('button').forEach(b => {
+            b.disabled = { primero: alInicio, '-1': alInicio || indice === null, 1: alFinal, ultimo: alFinal }[b.dataset.paso];
+        });
+    }
+
+    permite(modulo, accion, registro = null) { return window.configManager.getAccionesModulo(modulo, registro).some(a => a.id === accion); }
+
+    /** Botón Eliminar, junto a los de recorrer. Sin permiso, o sin módulo, no se muestra; sin un registro elegido, o si su estado lo impide, se ve apagado. */
+    ofrecerEliminar(modulo, registro, titulo) {
+        const boton = this.marco.querySelector('[data-eliminar]');
+        boton.hidden = !modulo || !this.permite(modulo, 'eliminar');
+        if (boton.hidden) return;
+        boton.disabled = !registro || !this.permite(modulo, 'eliminar', registro);
+        boton.title = !registro ? 'Primero se elige un registro del listado' : boton.disabled ? 'Su estado no permite eliminarlo' : 'Eliminar registro';
+        boton.onclick = () => this.pedirEliminar(modulo, registro.id, titulo);
+    }
+
+    /** La pregunta no bloquea la pantalla: dice qué registro es, por si mientras tanto se pasa a otro. */
+    async pedirEliminar(modulo, id, titulo) {
+        if (document.querySelector('.alert-warning .btn-success')) return; // ya hay una pregunta sin responder
+        const nombre = `${CONFIGURACION_SISTEMA.modulos[modulo].singular || 'Registro'} #${id}`;
+        if (await window.sistemaNotificaciones.confirmacion(panelInicio.escapar(`¿Eliminar ${titulo && titulo !== `#${id}` ? `${titulo} (${nombre})` : nombre}?`))) await eliminar(modulo, id);
+    }
 
     tablaId(modulo) { return `ficha-tabla-${modulo}`; }
 
@@ -204,7 +350,7 @@ class Ficha {
     }
 
     async recorrer(paso) {
-        const f = this.actual, indice = f.lista.indice + paso;
+        const f = this.actual, indice = this.destino(paso, f.lista.indice, f.lista.total);
         if (indice < 0 || indice >= f.lista.total || !await this.puedeSalir()) return;
         const pedido = this.pedido;
         try {
@@ -224,13 +370,15 @@ class Ficha {
         const f = this.actual, def = this.definicion(f.modulo);
         this.limpiar();
         const pedido = this.pedido;
-        document.getElementById('contenido-modulo').classList.add('d-none');
-        this.crearMarco();
+        this.colocarMarco();
+        document.getElementById('contenido-modulo').classList.add(this.barraListado ? 'ficha-abierta' : 'd-none');
         if (!this.marco.querySelector('.ficha-cuerpo')) {
             this.marco.innerHTML = `<div class="ficha">${this.barra(this.pestanasDe(f.modulo, !!f.id))}
                 <div class="ficha-cuerpo text-center text-muted p-5"><div class="spinner-border" role="status"></div><div class="mt-2">Cargando...</div></div></div>`;
-            this.conectarBarra(i => { f.pestana = i; }); // se abre al terminar de cargar
+            this.conectarBarra(i => { f.pestana = i; }, paso => this.recorrer(paso)); // la pestaña se abre al terminar de cargar
         }
+        this.marcarRecorrido(f.lista); // el lugar cambia al momento, aunque el registro tarde
+        this.ofrecerEliminar(f.id ? f.modulo : null); // apagado hasta que cargue, para no eliminar el anterior
         this.marco.querySelector('.ficha-cuerpo').inert = true; // lo que se escriba mientras carga se perdería
         const form = new ModalManager(window.api, window.tableManager, '#ficha-formulario', 'ficha-');
         form.currentModulo = f.modulo;
@@ -238,15 +386,17 @@ class Ficha {
         try {
             const campos = form.camposDetalle(f.modulo);
             const [registro] = await Promise.all([f.id ? this.traer(form, campos, f) : null, form.cargarDatosDependientes(f.modulo, campos)]);
+            if (f.modo === 'editar' && window.estados.bloqueado(f.modulo, registro)) f.modo = 'ver';
             const detalle = f.modo === 'ver' ? { ...registro } : null;
             for (const c of detalle ? campos : []) {
                 if (c.type === 'relation-1n') detalle[c.name] = await form.filasHijasDetalle(f.modulo, c, f.id);
                 if (c.type === 'relation-mm') detalle[c.name] = await form.itemsRelacionadosMM(f.modulo, c, f.id);
             }
+            const propios = detalle ? campos : await form.fijarBloqueados(f.modulo, campos, registro, f.id);
             if (pedido !== this.pedido) return;
             const pestanas = this.pestanasDe(f.modulo, !!f.id);
             f.pestana = Math.min(f.pestana, pestanas.length - 1);
-            this.dibujar(f, def, form, campos, registro, detalle, pestanas);
+            this.dibujar(f, def, form, campos, registro, detalle, pestanas, propios);
             if (f.modo !== 'ver') {
                 await this.prepararFormulario(f, form, registro);
                 if (pedido !== this.pedido) return;
@@ -276,8 +426,15 @@ class Ficha {
         return registro;
     }
 
-    crearMarco() {
-        if (!this.marco) document.getElementById('contenido-modulo').insertAdjacentHTML('beforebegin', '<div id="ficha-registro"></div>');
+    /** Bajo la barra del listado. En una pantalla que no es de un módulo, como Inicio, el registro ocupa su lugar. */
+    colocarMarco() {
+        const barra = this.barraListado;
+        if (!this.marco) {
+            document.getElementById('contenido-modulo').insertAdjacentHTML('beforebegin', '<div id="ficha-registro"></div>');
+            // Ordenar la lista de una pestaña no debe ordenar también el listado que la contiene
+            this.marco.addEventListener('click', e => { if (e.target.closest('.th-inner')) e.stopPropagation(); });
+        }
+        if (barra && barra.nextElementSibling !== this.marco) barra.after(this.marco);
     }
 
     /** Listado va primero si es la pantalla de abajo. Si se llegó desde otra parte, en su lugar está el botón para volver. */
@@ -286,13 +443,26 @@ class Ficha {
         return `<div class="ficha-barra">
                 ${conListado ? '' : `<button type="button" class="ficha-volver" data-volver><i class="bi bi-arrow-left me-1"></i>${h(this.origen())}</button>`}
                 <div class="ficha-pestanas" role="tablist">${conListado ? `<button type="button" role="tab" id="ficha-pestana-listado" data-listado
-                    aria-controls="contenido-modulo" aria-selected="${enListado}">Listado</button>` : ''}${pestanas.map((p, i) => `<button type="button" role="tab" id="ficha-pestana-${i}" data-pestana="${i}"
+                    aria-controls="${window.tableManager.generarTableId(this.pantalla)}" aria-selected="${enListado}">Listado</button>` : ''}${pestanas.map((p, i) => `<button type="button" role="tab" id="ficha-pestana-${i}" data-pestana="${i}"
                     aria-controls="ficha-panel-${i}" aria-selected="false" ${enListado ? 'disabled' : ''}>${h(p.nombre)}<span class="ficha-marca" title="Con cambios sin guardar" hidden></span></button>`).join('')}</div>
+                <div class="ficha-lado">${this.recorrido()}
+                <button type="button" class="btn btn-sm btn-outline-danger" data-eliminar aria-label="Eliminar registro" hidden><i class="bi bi-trash3"></i></button></div>
             </div>`;
     }
 
-    conectarBarra(alElegir) {
+    /** Título y acciones del registro. */
+    cabecera(config, titulo, resumen = '', acciones = '') {
+        const h = panelInicio.escapar;
+        return `<div class="ficha-cabecera">
+                <i class="${h(config.icono || 'bi bi-box')} ficha-icono"></i>
+                <div class="ficha-titulos"><h5>${h(titulo)}</h5><div>${h(resumen)}</div></div>
+                <div class="ficha-acciones">${acciones}</div>
+            </div>`;
+    }
+
+    conectarBarra(alElegir, alRecorrer) {
         const uno = s => this.marco.querySelector(s), botones = [...this.marco.querySelectorAll('[role=tab]')];
+        this.marco.querySelectorAll('[data-paso]').forEach(b => { b.onclick = () => alRecorrer(Number(b.dataset.paso) || b.dataset.paso); });
         if (uno('[data-volver]')) uno('[data-volver]').onclick = () => this.volver();
         if (uno('[data-listado]')) uno('[data-listado]').onclick = () => { if (this.pila.length) this.volver(); };
         botones.forEach(b => {
@@ -305,8 +475,8 @@ class Ficha {
         });
     }
 
-    dibujar(f, def, form, campos, registro, detalle, pestanas) {
-        const h = panelInicio.escapar, config = CONFIGURACION_SISTEMA.modulos[f.modulo];
+    dibujar(f, def, form, campos, registro, detalle, pestanas, enPantalla) {
+        const config = CONFIGURACION_SISTEMA.modulos[f.modulo];
         const editando = f.modo !== 'ver';
         const texto = campo => {
             const c = campos.find(x => x.name === campo);
@@ -314,11 +484,9 @@ class Ficha {
         };
         f.titulo = f.id ? String(texto(def.titulo) || `#${f.id}`) : form.getTituloFormulario(f.modulo, false);
         const resumen = f.id ? def.resumen.map(texto).filter(v => v !== null && v !== undefined && v !== '').join(' · ') : '';
-        const acciones = f.id ? window.configManager.getAccionesModulo(f.modulo) : [];
-        const l = f.lista;
+        const puedeEditar = f.id && this.permite(f.modulo, 'editar', registro);
         const paneles = pestanas.map((p, i) => {
-            const propios = (p.campos || []).map(n => campos.find(c => c.name === n))
-                .filter(c => c && !(editando && form.debeExcluirCampo(c.name, f.modulo, f.id)));
+            const propios = (p.campos || []).map(n => enPantalla.find(c => c.name === n)).filter(Boolean);
             const contenido = !p.campos ? ''
                 : editando ? form.generarFormulario(propios, registro).replace('<form id="formModal">', '').replace(/<\/form>$/, '')
                 : form.generarVistaDetalle(propios, detalle);
@@ -327,29 +495,22 @@ class Ficha {
         const propias = pestanas.map((p, i) => p.campos ? paneles[i] : '').join('');
         this.marco.innerHTML = `<div class="ficha">
             ${this.barra(pestanas)}
-            <div class="ficha-cabecera">
-                <i class="${h(config.icono || 'bi bi-box')} ficha-icono"></i>
-                <div class="ficha-titulos"><h5>${h(f.titulo)}</h5><div>${h([f.id ? config.singular : '', resumen].filter(Boolean).join(' · '))}</div></div>
-                ${l ? `<div class="ficha-recorrer">
-                    <button type="button" class="btn btn-sm" data-paso="-1" aria-label="Anterior" title="Anterior" ${l.indice > 0 ? '' : 'disabled'}><i class="bi bi-chevron-left"></i></button>
-                    <span>${l.indice + 1} de ${l.total}</span>
-                    <button type="button" class="btn btn-sm" data-paso="1" aria-label="Siguiente" title="Siguiente" ${l.indice + 1 < l.total ? '' : 'disabled'}><i class="bi bi-chevron-right"></i></button>
-                </div>` : ''}
-                <div class="ficha-acciones">
-                    ${acciones.some(a => a.id === 'eliminar') ? '<button type="button" class="btn btn-outline-danger btn-sm" data-eliminar><i class="bi bi-trash3 me-1"></i>Eliminar</button>' : ''}
+            ${this.cabecera(config, f.titulo, [f.id ? config.singular : '', resumen].filter(Boolean).join(' · '), `${f.id && window.estados.definicion(f.modulo) ? '<span class="estados-botones"></span>' : ''}
                     ${editando ? '<button type="submit" form="ficha-formulario" class="btn btn-primary btn-sm" data-guardar disabled><i class="bi bi-save me-1"></i>Guardar</button>'
-                        : acciones.some(a => a.id === 'editar') ? '<button type="button" class="btn btn-primary btn-sm" data-editar><i class="bi bi-pencil-square me-1"></i>Editar</button>' : ''}
-                </div>
-            </div>
+                        : puedeEditar ? '<button type="button" class="btn btn-primary btn-sm" data-editar><i class="bi bi-pencil-square me-1"></i>Editar</button>' : ''}`)}
             <div class="ficha-cuerpo" ${editando ? 'inert' : '' /* hasta que prepararFormulario termine */}>
                 ${editando ? `<form id="ficha-formulario" novalidate>${propias}</form>` : propias}
                 ${pestanas.map((p, i) => !p.campos ? paneles[i] : '').join('')}
             </div></div>`;
         this.pestanas = pestanas;
         const uno = s => this.marco.querySelector(s);
-        this.conectarBarra(i => this.activar(i));
-        this.marco.querySelectorAll('[data-paso]').forEach(b => { b.onclick = () => this.recorrer(Number(b.dataset.paso)); });
-        if (uno('[data-eliminar]')) uno('[data-eliminar]').onclick = () => ejecutarAccion(f.modulo, 'eliminar', f.id, true);
+        this.conectarBarra(i => this.activar(i), paso => this.recorrer(paso));
+        this.marcarRecorrido(f.lista);
+        if (f.id) this.ofrecerEliminar(f.modulo, registro, f.titulo);
+        if (uno('.estados-botones')) window.estados.botones(uno('.estados-botones'), f.modulo, f.id, () => this.sinGuardar(), () => {
+            window.tableManager.refrescarTablaActual();
+            if (this.actual === f) this.mostrar();
+        });
         if (uno('[data-editar]')) uno('[data-editar]').onclick = () => { f.modo = 'editar'; this.mostrar(); };
     }
 
@@ -404,6 +565,7 @@ class Ficha {
         });
         const panel = document.getElementById(`ficha-panel-${i}`);
         if (p.archivos && !panel.children.length) window.archivosRegistro.montar(panel, f.modulo, f.id);
+        if (p.estados && !panel.children.length) window.estados.montar(panel, f.modulo, f.id);
         if (p.historial && !panel.children.length) window.auditoria.montar(panel, { modulo: f.modulo, registro_id: f.id });
         if (p.modulo && !panel.children.length) this.listar(panel, p, f);
     }
@@ -421,8 +583,18 @@ class Ficha {
             <table id="${tableId}" class="table table-hover" data-toolbar="#toolbar-${tableId}" data-modulo="${h(p.modulo)}"><thead class="table-dark"><tr></tr></thead><tbody></tbody></table>`;
         if (nueva) panel.querySelector('[data-nuevo]').onclick = () => this.nuevo(p, f.id);
         // La columna de este registro sería igual en todas las filas
-        const columnas = window.configManager.getColumnasConfig(p.modulo).filter(c => ![p.por, p.columna].includes(c.field));
+        const columnas = this.columnasDe(p);
         window.tableManager.inicializarTabla(tableId, p.modulo, columnas, { relacion: p.por, relacion_id: f.id });
+    }
+
+    /** Las del listado de ese módulo, o las que se eligieron para esta pestaña. Una que la persona no puede ver no está en su configuración, y se salta. */
+    columnasDe({ modulo, por, columna, columnas }) {
+        const todas = window.configManager.getColumnasConfig(modulo).filter(c => ![por, columna].includes(c.field)), campos = window.configManager.getCamposConfig(modulo);
+        const elegidas = (columnas || []).flatMap(field => {
+            const c = campos.find(x => this.mostrada(x) === field);
+            return todas.find(x => x.field === field) || (field === 'id' ? { field, title: 'ID', sortable: true, align: 'center' } : c ? { field, title: c.label, sortable: true, align: c.type === 'number' ? 'right' : 'left' } : []);
+        });
+        return elegidas.length ? [...elegidas, ...todas.filter(c => c.field === 'operate')] : todas;
     }
 
     async nuevo(p, id) {
@@ -495,6 +667,8 @@ class Ficha {
             } else {
                 f.id = (await window.api.crear(f.modulo, datos)).id;
                 f.modo = auth.tienePermiso(f.modulo, 'editar') ? 'editar' : 'ver';
+                const { clave } = this.pestanas[f.pestana]; // ya guardado tiene más pestañas
+                f.pestana = Math.max(this.pestanasDe(f.modulo, true).findIndex(p => p.clave === clave), 0);
             }
             mostrarNotificacion(form.currentId ? 'Registro actualizado correctamente' : 'Registro creado correctamente', 'success');
             this.base = null;
@@ -503,7 +677,7 @@ class Ficha {
             if (f.id) await this.mostrar(); else this.volver();
         } catch (error) {
             console.error('Ficha:', error);
-            mostrarNotificacion('Error al guardar el registro: ' + error.message, 'error');
+            mostrarNotificacion('Error al guardar el registro: ' + panelInicio.escapar(error.message), 'error');
         } finally {
             this.guardando = boton.disabled = cuerpo.inert = false;
         }

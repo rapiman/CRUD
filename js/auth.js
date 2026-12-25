@@ -237,10 +237,10 @@ class Auth {
         try {
             const result = await this.llamar('verificar');
             if (result.status === 401 || result.status === 403) return false;
-            // El rol o sus permisos pudieron cambiar desde que inició sesión
+            // El rol, sus permisos o los datos del perfil pudieron cambiar desde que inició sesión
             if (result.success && result.usuario) {
-                const { rol_id, rol_codigo, rol_nombre, es_super_admin, permisos } = result.usuario;
-                this.actualizarDatosSesion({ rol_id, rol_codigo, rol_nombre, es_super_admin, permisos });
+                const { nombre, apellido, email, telefono, rol_id, rol_codigo, rol_nombre, es_super_admin, permisos } = result.usuario;
+                this.actualizarDatosSesion({ nombre, apellido, email, telefono, rol_id, rol_codigo, rol_nombre, es_super_admin, permisos });
             }
             // Ante un error de red no se cierra la sesión: la próxima llamada a la API lo resolverá
             return result.success || result.status >= 500 || !result.status;
@@ -287,6 +287,10 @@ class Auth {
     tienePermiso(modulo, accion) {
         const sesion = this.obtenerSesion();
         if (!sesion) return false;
+        
+        // Módulos solo para consulta, para todos (config/Permisos.php hace lo mismo)
+        const soloConsulta = JSON.parse(window.CONFIGURACION_SISTEMA?.sistema?.soloConsulta || '[]');
+        if (soloConsulta.includes(modulo) && ['crear', 'editar', 'eliminar', 'importar'].includes(accion)) return false;
         
         // Super admin tiene todos los permisos
         if (sesion.es_super_admin) return true;

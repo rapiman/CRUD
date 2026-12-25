@@ -333,10 +333,11 @@ class ConfigManager {
 	}
 		
 		
-	// Obtener las acciones de un módulo que el rol puede usar
-	getAccionesModulo(modulo) {
+	// Obtener las acciones de un módulo que el rol puede usar; con un registro, sin las que su estado no permite
+	getAccionesModulo(modulo, registro = null) {
 		const permisos = { editar: 'editar', eliminar: 'eliminar', anular: 'editar', cerrar: 'editar' };
-		return this.getAccionesConfiguradas(modulo).filter(a => auth.tienePermiso(modulo, permisos[a.id] || 'ver'));
+		const bloqueado = window.estados?.bloqueado(modulo, registro);
+		return this.getAccionesConfiguradas(modulo).filter(a => auth.tienePermiso(modulo, permisos[a.id] || 'ver') && !(bloqueado && permisos[a.id]));
 	}
 
 	getAccionesConfiguradas(modulo) {

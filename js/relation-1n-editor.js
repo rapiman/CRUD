@@ -85,7 +85,7 @@ class RelationOneToMany {
                         }
                         
                         const campoId = config.campoId || 'id';
-                        const campoNombre = config.campoNombre || 'nombre';
+                        const campoNombre = config.mostrar || config.campoNombre || 'nombre';
                         
                         // cfg: SIEMPRE crear nuevo array de opciones (no reusar)
                         campo.options = respuesta.data.map(item => ({
@@ -170,7 +170,7 @@ class RelationOneToMany {
                 <div class="mb-3">
                     <div class="d-flex justify-content-between align-items-center mb-2">
                         <h6 class="mb-0">
-                            ${nombrePlural}
+                            ${this.config.titulo || nombrePlural}
                         </h6>
                         <span class="badge bg-secondary" id="${this.containerId}-count">0</span>
                     </div>
@@ -236,7 +236,7 @@ class RelationOneToMany {
         const camposVisibles = this.getCamposVisibles();
         
         camposVisibles.forEach(campo => {
-            const valor = data ? data[campo.name] : (campo.default || '');
+            const valor = data ? data[campo.name] ?? '' : (campo.default ?? '');
             const campoHTML = this.generateFieldHTML(campo, valor);
             
             // ⭐ NUEVO: Usar colSize del campo o determinar automáticamente
@@ -267,12 +267,13 @@ class RelationOneToMany {
             const input = document.querySelector(`#${this.containerId}-form [name="${campo.name}"]`);
             if (input) {
                 if (campo.type === 'checkbox') {
-                    input.checked = false;
+                    input.checked = ['true', '1', true].includes(campo.default);
                 } else {
-                    input.value = '';
+                    input.value = campo.default ?? '';
                 }
             }
         });
+        recalcular(document.getElementById(`${this.containerId}-form-fields`));
     }
     
     // ⭐ NUEVO: Método para actualizar solo el header del formulario
@@ -311,7 +312,9 @@ class RelationOneToMany {
     
     generateFieldHTML(campo, valor = '') {
         const required = campo.required ? 'required' : '';
-        const placeholder = campo.placeholder || '';
+        const esc = v => window.generadorHTML.escaparHTML(v ?? '');
+        const placeholder = esc(campo.placeholder);
+        const reglas = campo.validations || {}, largo = reglas.maxLength ? `maxlength="${esc(reglas.maxLength)}"` : '';
         
         // cfg: Si es select y options no es array, convertirlo
         if (campo.type === 'select' && campo.options && !Array.isArray(campo.options)) {
@@ -320,25 +323,29 @@ class RelationOneToMany {
         }
         
         let html = `
-            <label class="form-label">${campo.label}${campo.required ? ' <span class="text-danger">*</span>' : ''}</label>
+            <label class="form-label">${esc(campo.label)}${campo.required ? ' <span class="text-danger">*</span>' : ''}</label>
         `;
         
         switch(campo.type) {
+            case 'solo_lectura':
+                if (campo.options?.formula) html += window.generadorHTML.celdaCalculada(campo, null);
+                break;
+                
             case 'text':
             case 'email':
             case 'tel':
                 html += `<input type="${campo.type}" class="form-control form-control-sm" 
-                         name="${campo.name}" value="${valor}" 
+                         name="${campo.name}" value="${esc(valor)}" ${largo}
                          placeholder="${placeholder}" ${required}>`;
                 break;
                 
             case 'number':
-                const min = campo.validations?.min || campo.min || '';
-                const max = campo.validations?.max || campo.max || '';
+                const min = campo.validations?.min ?? campo.min ?? '';
+                const max = campo.validations?.max ?? campo.max ?? '';
                 html += `<input type="number" class="form-control form-control-sm" 
-                         name="${campo.name}" value="${valor}" 
+                         name="${campo.name}" value="${valor}" step="${campo.validations?.step ?? 'any'}"
                          placeholder="${placeholder}" ${required}
-                         ${min ? `min="${min}"` : ''} ${max ? `max="${max}"` : ''}>`;
+                         ${min !== '' ? `min="${min}"` : ''} ${max !== '' ? `max="${max}"` : ''}>`;
                 break;
                 
             case 'date':
@@ -350,7 +357,7 @@ class RelationOneToMany {
             case 'textarea':
                 html += `<textarea class="form-control form-control-sm" 
                          name="${campo.name}" rows="2" 
-                         placeholder="${placeholder}" ${required}>${valor}</textarea>`;
+                         placeholder="${placeholder}" ${largo} ${required}>${esc(valor)}</textarea>`;
                 break;
                 
             case 'select':
@@ -361,7 +368,8 @@ class RelationOneToMany {
                 if (campo.options && Array.isArray(campo.options)) {
                     campo.options.forEach(opt => {
                         const selected = valor == opt.value ? 'selected' : '';
-                        html += `<option value="${opt.value}" ${selected}>${opt.text}</option>`;
+                        if (opt.inactiva && !selected) return;
+                        html += `<option value="${esc(opt.value)}" ${selected}>${esc(opt.text)}</option>`;
                     });
                 } else if (campo.options) {
                     console.warn(`⚠️ Campo ${campo.name} tiene options pero no es array:`, campo.options);
@@ -375,7 +383,7 @@ class RelationOneToMany {
                     <div class="form-check">
                         <input type="checkbox" class="form-check-input" 
                                name="${campo.name}" value="1" ${checked}>
-                        <label class="form-check-label">${campo.label}</label>
+                        <label class="form-check-label">${esc(campo.label)}</label>
                     </div>
                 `;
                 break;
@@ -447,7 +455,9 @@ class RelationOneToMany {
         const camposVisibles = this.getCamposVisibles();
         
         camposVisibles.forEach((campo, index) => {
-            let valor = item[campo.name];
+            // El calculado se ve antes de guardar; lo que queda es lo que calcula la base
+            let valor = campo.options?.formula ? calcularFormula(campo.options.formula, n => item[n]) : item[campo.name];
+            valor = formatoNumero(campo, valor) ?? valor ?? '';
             
             // Formatear según tipo
             if (campo.type === 'select' && campo.options && Array.isArray(campo.options)) {
@@ -463,7 +473,7 @@ class RelationOneToMany {
             if (index === 0) {
                 html += `<strong>${valor}</strong><br>`;
             } else {
-                html += `<span class="text-muted">${campo.label}:</span> ${valor}`;
+                html += `<span class="text-muted">${window.generadorHTML.escaparHTML(campo.label)}:</span> ${valor}`;
                 if (index < camposVisibles.length - 1) html += ' | ';
             }
         });
@@ -593,6 +603,7 @@ class RelationOneToMany {
         
         // cfg: Solo capturar campos visibles
         this.getCamposVisibles().forEach(campo => {
+            if (campo.type === 'solo_lectura') return;
             const input = document.querySelector(`#${this.containerId}-form [name="${campo.name}"]`);
             
             if (!input) {
@@ -767,11 +778,15 @@ class RelationOneToMany {
             if (campo.type === 'checkbox') {
                 input.checked = valor === true || valor === 'true' || valor === 1;
             } else if (campo.type === 'select') {
-                input.value = valor || '';
+                // Una opción que ya no se ofrece sigue estando en las filas que la tienen
+                const vieja = (campo.options || []).find(o => o.inactiva && String(o.value) === String(valor));
+                if (vieja && ![...input.options].some(o => o.value === String(valor))) input.add(new Option(vieja.text, vieja.value));
+                input.value = valor ?? '';
             } else {
-                input.value = valor || '';
+                input.value = valor ?? '';
             }
         });
+        recalcular(document.getElementById(`${this.containerId}-form-fields`));
     }
     
     deleteItem(index) {

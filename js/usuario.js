@@ -4,6 +4,7 @@
 // VER PERFIL
 // ============================================
 function abrirPerfil() {
+    if (window.disenador?.salir(abrirPerfil)) return;
     if (window.ficha?.salir(abrirPerfil)) return;
     window.ficha?.entrar(null);
     const usuario = auth.obtenerUsuario();
@@ -271,6 +272,7 @@ async function guardarNuevaPassword() {
 // CONFIGURACIÓN
 // ============================================
 function abrirConfiguracion() {
+    if (window.disenador?.salir(abrirConfiguracion)) return;
     if (window.ficha?.salir(abrirConfiguracion)) return;
     window.ficha?.entrar(null);
     const configuracion = obtenerConfiguracionLocal();

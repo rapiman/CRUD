@@ -1,5 +1,7 @@
 <?php
 require_once __DIR__ . '/ExportarExcel.php';
+require_once __DIR__ . '/Diseno.php';
+require_once __DIR__ . '/Validar.php';
 
 /**
  * Importación desde Excel: una fila sin ID crea un registro y una con ID actualiza ese registro. El navegador lee el archivo (js/leer-excel.js) y manda títulos y filas;
@@ -21,8 +23,11 @@ class Importar {
     private $listas; // campo => [id => nombre], o null si la persona no puede ver ese módulo
     private $nombres; // código de módulo => nombre en plural, para los mensajes
 
-    /** $listas: [campo => [id => nombre]] de los campos que apuntan a otro módulo. */
-    public function __construct($codigo, array $modulo, array $campos, array $listas, array $nombres) {
+    private $tambien;
+
+    /** $listas: [campo => [id => nombre]] de los campos que apuntan a otro módulo. $tambien: [campo => [id => [otros textos que valen]]]. */
+    public function __construct($codigo, array $modulo, array $campos, array $listas, array $nombres, array $tambien = []) {
+        $this->tambien = $tambien;
         $this->codigo = $codigo;
         $this->modulo = $modulo;
         $this->campos = $campos;
@@ -41,7 +46,7 @@ class Importar {
         }
         $campos = [];
         foreach ($modulo['columnasFormulario'] ?? [] as $c) {
-            if ($c['type'] === 'solo_lectura' || $c['name'] === 'id') continue; // la columna ID elige el registro
+            if ($c['type'] === 'solo_lectura' || $c['name'] === 'id' || !Diseno::seEscribe($c, true)) continue; // la columna ID elige el registro
             $sirve = in_array($c['type'], self::TIPOS, true) && (!in_array($c['type'], ['select', 'relation-mm'], true) || !empty($c['options']));
             if ($sirve) $campos[$c['name']] = $c;
             elseif (!empty($c['required'])) return null;
@@ -242,11 +247,11 @@ class Importar {
             $c = $this->campos[$nombre];
             $actual = $registro[$nombre] ?? null;
             try {
-                // El Excel exportado trae el nombre: si es el que ya tiene, sigue igual aunque haya otro registro con ese nombre
-                if (isset($c['options']['modulo']) && self::normal($v) === self::normal($this->mostrado($c, $actual))) continue;
+                // El Excel exportado trae el nombre: si es el que ya tiene, sigue igual aunque haya otro registro con ese nombre o la opción ya no se ofrezca
+                if ($c['type'] === 'select' && self::normal($v) === self::normal($this->mostrado($c, $actual))) continue;
                 $nuevo = $this->valor($c, $v);
                 if ($this->canon($c, $nuevo) === $this->canon($c, $actual)) continue;
-                if (in_array($nombre, self::SOLO_AL_CREAR[$this->codigo] ?? [], true)) throw new InvalidArgumentException('no se puede cambiar en un registro que ya existe');
+                if (!empty($c['bloqueado']) || in_array($nombre, self::SOLO_AL_CREAR[$this->codigo] ?? [], true)) throw new InvalidArgumentException('no se puede cambiar en un registro que ya existe');
                 $cambios[$nombre] = $nuevo;
                 $detalle[] = [$c['label'], $this->mostrado($c, $actual), $this->mostrado($c, $nuevo)];
             } catch (InvalidArgumentException $e) {
@@ -315,20 +320,14 @@ class Importar {
                 $partes = array_filter(array_map('trim', preg_split('/[,;\n]/', $texto)), 'strlen');
                 return array_values(array_unique(array_map(function ($p) use ($c) { return $this->opcion($c, $p); }, $partes)));
             case 'ubicacion':
-                if (!preg_match('/^(-?\d{1,2}(?:\.\d+)?),\s*(-?\d{1,3}(?:\.\d+)?)$/', $texto, $m) || abs((float)$m[1]) > 90 || abs((float)$m[2]) > 180) {
+                if (!preg_match(Validar::UBICACION, $texto, $m) || abs((float)$m[1]) > 90 || abs((float)$m[2]) > 180) {
                     throw new InvalidArgumentException("\"$texto\" debe ser latitud y longitud, por ejemplo -33.4489,-70.6693");
                 }
                 return "{$m[1]},{$m[2]}";
             case 'email':
-                if (!preg_match('/^[^\s@]+@[^\s@]+\.[^\s@]+$/', $texto)) throw new InvalidArgumentException("\"$texto\" no es un correo válido");
+                if (!preg_match(Validar::CORREO, $texto)) throw new InvalidArgumentException("\"$texto\" no es un correo válido");
         }
-        $reglas = $c['validations'] ?? [];
-        $largo = mb_strlen($texto, 'UTF-8');
-        if (isset($reglas['minLength']) && $largo < $reglas['minLength']) throw new InvalidArgumentException("debe tener al menos {$reglas['minLength']} caracteres");
-        if (isset($reglas['maxLength']) && $largo > $reglas['maxLength']) throw new InvalidArgumentException("no puede pasar de {$reglas['maxLength']} caracteres");
-        if (isset($reglas['pattern']) && !preg_match('~' . str_replace('~', '\~', $reglas['pattern']) . '~u', $texto)) {
-            throw new InvalidArgumentException("\"$texto\" no tiene el formato esperado");
-        }
+        if ($error = Validar::texto($texto, $c['validations'] ?? [])) throw new InvalidArgumentException($error);
         return $texto;
     }
 
@@ -363,13 +362,18 @@ class Importar {
         return $tipo === 'date' ? $fecha : $fecha . ' ' . ($hora ?? '00:00:00');
     }
 
+    /** Opciones de una lista fija, sin las que solo conservan los registros que ya las tenían (config/Campos.php). */
+    private static function ofrecidas(array $c) {
+        return array_filter($c['options'] ?? [], function ($o) { return empty($o['inactiva']); });
+    }
+
     /** Valor de una lista a partir de su texto. Entre registros con el mismo nombre se elige con su número: "Ana Pérez (#12)". */
     private function opcion(array $c, $texto) {
         if (!isset($c['options']['modulo'])) {
-            foreach ($c['options'] as $o) {
+            foreach (self::ofrecidas($c) as $o) {
                 if (in_array(self::normal($texto), [self::normal($o['text']), self::normal($o['value'])], true)) return $o['value'];
             }
-            throw new InvalidArgumentException("\"$texto\" no está entre las opciones: " . implode(', ', array_column($c['options'], 'text')));
+            throw new InvalidArgumentException("\"$texto\" no está entre las opciones: " . implode(', ', array_column(self::ofrecidas($c), 'text')));
         }
         $lista = $this->listas[$c['name']] ?? null;
         $donde = $this->nombres[$c['options']['modulo']] ?? $c['options']['modulo'];
@@ -383,6 +387,9 @@ class Importar {
             foreach ($lista as $id => $nombre) $this->indices[$c['name']][self::normal($nombre)][] = $id;
         }
         $ids = $this->indices[$c['name']][self::normal($texto)] ?? [];
+        if (!$ids && isset($this->tambien[$c['name']])) {
+            foreach ($this->tambien[$c['name']] as $id => $textos) if (isset($lista[$id]) && in_array(self::normal($texto), array_map([self::class, 'normal'], array_filter($textos, function ($t) { return (string)$t !== ''; })), true)) $ids[] = $id;
+        }
         if (count($ids) === 1) return $ids[0];
         if (!$ids) throw new InvalidArgumentException("\"$texto\" no existe en $donde");
         throw new InvalidArgumentException("hay " . count($ids) . " \"$texto\" en $donde; escribir "
@@ -447,7 +454,7 @@ class Importar {
                 'number' => 0, 'checkbox' => 0][$c['type']] ?? ExportarExcel::E_TEXTO;
             $cols .= "<col min=\"$i\" max=\"$i\" width=\"" . max($ancho + 2, 16) . "\" style=\"$estilo\" customWidth=\"1\"/>";
 
-            $opciones = $c['type'] === 'checkbox' ? ['Sí', 'No'] : (isset($c['options']['modulo']) ? $this->textos($this->listas[$nombre] ?? []) : array_column($c['options'] ?? [], 'text'));
+            $opciones = $c['type'] === 'checkbox' ? ['Sí', 'No'] : (isset($c['options']['modulo']) ? $this->textos($this->listas[$nombre] ?? []) : array_column(self::ofrecidas($c), 'text'));
             $lista = '';
             if ($opciones) {
                 $enListas[] = array_merge([$c['label']], $opciones);

@@ -4,6 +4,7 @@
  *   GET            lista; con &id=9 entrega el contenido de ese archivo   permiso "ver" del módulo
  *   POST archivo   agrega uno                                             permiso "editar"
  *   DELETE &id=9   elimina uno                                            permiso "eliminar", o "editar" si lo subió la misma persona
+ * En un estado bloqueado (config/Estados.php) se pueden agregar, pero no eliminar.
  */
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -13,6 +14,7 @@ require_once '../config/Sesion.php';
 require_once '../config/Permisos.php';
 require_once '../config/Auditoria.php';
 require_once '../config/Archivos.php';
+require_once '../config/Estados.php';
 
 $responder = function ($codigo, array $cuerpo) {
     http_response_code($codigo);
@@ -48,7 +50,10 @@ try {
     $puede = function ($accion) use ($permisos, $sesion, $modulo, $tenantId) {
         return $permisos->verificarPermiso($sesion['usuario_id'], $modulo, $accion, $tenantId);
     };
-    $puedeEliminar = function (array $a, $elimina, $edita) use ($sesion) {
+    $estados = Estados::definiciones($config, $tenantId)[$modulo] ?? null;
+    $bloqueado = $estados && in_array(Estados::actual($datos, $modulo, $estados, $registroId), $estados['bloqueados'], true);
+    $puedeEliminar = function (array $a, $elimina, $edita) use ($sesion, $bloqueado) {
+        if ($bloqueado) return false;
         return $elimina || ($edita && (int)$a['usuario_id'] === $sesion['usuario_id']);
     };
     $anotar = function ($lado, $nombre) use ($config, $datos, $tenantId, $sesion, $modulo, $registroId, $registro) {
@@ -75,6 +80,7 @@ try {
     }
 
     if ($metodo === 'DELETE') {
+        if ($bloqueado) $fallar(409, 'En el estado actual del registro no se pueden eliminar sus archivos');
         if (!$puedeEliminar($archivo, $puede('eliminar'), $puede('editar'))) $fallar(403, 'No tiene permiso para eliminar este archivo');
         $archivos->eliminar($archivo['id']);
         $anotar('antes', $archivo['nombre']);

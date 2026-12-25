@@ -61,3 +61,16 @@ RETURNS void LANGUAGE sql AS $$
     FROM (SELECT producto_id, sum(cantidad) AS cantidad FROM ventas_productos WHERE ventas_id = p_id GROUP BY producto_id) v
     WHERE p.id = v.producto_id;
 $$;
+
+-- Al recibir una compra, sus productos se suman al stock. Lo llama el cambio de estado "recibir", que ocurre una sola vez
+CREATE OR REPLACE FUNCTION sp_compras_recibir(p_id integer)
+RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM compras_productos WHERE compras_id = p_id) THEN
+    RAISE EXCEPTION 'La compra no tiene productos';
+  END IF;
+  UPDATE productos p SET stock = p.stock + c.cantidad
+    FROM (SELECT producto_id, sum(cantidad) AS cantidad FROM compras_productos WHERE compras_id = p_id GROUP BY producto_id) c
+    WHERE p.id = c.producto_id;
+END;
+$$;

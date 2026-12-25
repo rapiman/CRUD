@@ -32,7 +32,7 @@ class Filtros {
             if ($campo === 'operate' || $campo === 'id' || in_array($tipoForm, ['file', 'password', 'ubicacion'], true)) continue;
             $def = ['campo' => $campo, 'etiqueta' => $columna['title'] ?? $campo, 'tipo' => self::tipo($tipoForm, $deLaBase[$campo] ?? '')];
             $opciones = $f['options'] ?? null;
-            if ($tipoForm === 'select' && is_array($opciones) && isset($opciones[0]['value'])) {
+            if (in_array($tipoForm, ['select', 'solo_lectura'], true) && is_array($opciones) && isset($opciones[0]['value'])) {
                 $def['tipo'] = 'lista';
                 $def['opciones'] = array_map(function ($o) { return ['valor' => (string)$o['value'], 'texto' => (string)$o['text']]; }, $opciones);
             }

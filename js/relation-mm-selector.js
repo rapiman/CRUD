@@ -7,6 +7,7 @@ class RelationMMSelector {
         this.containerId = containerId;
         this.config = {
             modulo: config.modulo,
+            titulo: config.titulo,
             nombreSingular: config.nombreSingular,
             nombrePlural: config.nombrePlural,
             campoId: config.campoId || 'id',

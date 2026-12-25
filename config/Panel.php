@@ -4,10 +4,11 @@
  * La definición se guarda en cfg_sistema (clave panel.definicion) y los cálculos los hacen los SP de
  * herramientas/sql/sp_panel.sql.
  *
- * Cada bloque se muestra solo a quien puede ver su módulo y, si el bloque indica "roles", solo a esos roles.
+ * Cada bloque se muestra solo a quien puede ver su módulo y los campos que usa y, si el bloque indica "roles", solo a esos roles.
  */
 require_once __DIR__ . '/SQLQueries.php';
 require_once __DIR__ . '/Permisos.php';
+require_once __DIR__ . '/Diseno.php';
 
 class Panel {
     const PERIODOS = ['hoy', 'semana', 'mes', 'anio', 'ultimos_7', 'ultimos_30', 'ultimos_365', 'manana', 'proximos_7'];
@@ -20,6 +21,7 @@ class Panel {
     private $definicion;
     private $rol = null;
     private $permitidos = [];
+    private $noDisponibles = [];
 
     public function __construct(PDO $config, PDO $datos, $tenantId, $usuarioId) {
         $this->config = $config;
@@ -98,7 +100,9 @@ class Panel {
         if (!isset($this->permitidos[$modulo])) {
             $this->permitidos[$modulo] = (new Permisos())->verificarPermiso($this->usuarioId, $modulo, 'ver', $this->tenantId);
         }
-        return $this->permitidos[$modulo];
+        if (!$this->permitidos[$modulo]) return false;
+        $this->noDisponibles[$modulo] = $this->noDisponibles[$modulo] ?? Diseno::noDisponibles($this->config, $this->tenantId, $modulo, $this->usuarioId);
+        return !Diseno::usa($bloque, $this->noDisponibles[$modulo]);
     }
 
     private function rol() {

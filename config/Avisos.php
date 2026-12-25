@@ -13,6 +13,7 @@ require_once __DIR__ . '/SQLQueries.php';
 require_once __DIR__ . '/Permisos.php';
 require_once __DIR__ . '/Panel.php';
 require_once __DIR__ . '/Correo.php';
+require_once __DIR__ . '/Diseno.php';
 
 class Avisos {
     const PERIODOS = ['hoy', 'manana', 'proximos_7'];
@@ -182,7 +183,8 @@ class Avisos {
     private function puedeVer(array $a, $usuarioId, $rol) {
         if (!in_array($rol, $a['para']['roles'] ?? [], true)) return false;
         $this->permisos = $this->permisos ?? new Permisos();
-        return $this->permisos->verificarPermiso($usuarioId, $a['modulo'], 'ver', $this->tenantId);
+        return $this->permisos->verificarPermiso($usuarioId, $a['modulo'], 'ver', $this->tenantId)
+            && !Diseno::usa($a, Diseno::noDisponibles($this->config, $this->tenantId, $a['modulo'], $usuarioId));
     }
 
     // ----- Textos -----

@@ -25,6 +25,8 @@ Hace falta un servidor web con PHP 8.1 o superior (extensiones `pgsql` y `mbstri
 
 4. Abrir `index.html?tenant=VETERINARIA` e ingresar con el usuario `admin`.
 
+   Con el rol ADMIN se pueden crear módulos y campos, y cambiar el diseño de las pantallas, sin editar el archivo. El diseñador cambia las tablas solo en las bases que crea `crear_tenant.php` y en los módulos con SP genéricos.
+
 5. Impedir que se vean desde el navegador las carpetas internas. Con Apache, usar `herramientas/apache/crud.conf`, ajustando la ruta. Con otro servidor, bloquear lo mismo.
 
 Opcional:
@@ -33,4 +35,4 @@ Opcional:
 - Archivos adjuntos: crear `/var/lib/crud-archivos`, del usuario del servidor web y con permisos 750.
 - Avisos por correo: instalar `herramientas/systemd/crud-avisos.service` y `crud-avisos.timer`, ajustando la ruta.
 
-`configuraciones_db.sql` corresponde a la estructura del 2026-12-24. Si cambia una tabla o función de `configuraciones_db`, hay que actualizarlo.
+`configuraciones_db.sql` corresponde a la estructura del 2026-12-25. La tabla `cfg_deshacer`, que guarda el último cambio del diseñador para poder deshacerlo, la crea el sistema cuando se usa. Si cambia una tabla o función de `configuraciones_db`, hay que actualizarlo.

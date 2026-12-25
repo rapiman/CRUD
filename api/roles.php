@@ -14,6 +14,8 @@ require_once '../config/TenantConnectionManager.php';
 require_once '../config/Permisos.php';
 require_once '../config/Auditoria.php';
 require_once '../config/Importar.php';
+require_once '../config/Estados.php';
+require_once '../config/Diseno.php';
 
 $responder = function ($codigo, array $cuerpo) {
     http_response_code($codigo);
@@ -41,11 +43,14 @@ try {
         $stmt->execute(['tenant_id' => $tenantId] + $valores);
         return $stmt;
     };
+    // Cada cambio de estado de un módulo es una acción más: [modulo => [codigo => nombre]]
+    $cambios = array_map(function ($e) { return array_column($e['cambios'], 'nombre', 'codigo'); }, Estados::definiciones($db, $tenantId));
     // [modulo => [acciones]], en el orden de Permisos::ACCIONES
-    $permisosDe = function ($rolId) use ($ejecutar) {
+    $permisosDe = function ($rolId) use ($ejecutar, $cambios) {
         $permisos = [];
         foreach ($ejecutar('permisos', ['id' => $rolId])->fetchAll(PDO::FETCH_ASSOC) as $p) $permisos[$p['modulo']][] = $p['accion'];
-        return array_map(function ($a) { return array_values(array_intersect(Permisos::ACCIONES, $a)); }, $permisos);
+        foreach ($permisos as $modulo => $a) $permisos[$modulo] = array_values(array_intersect(array_merge(Permisos::ACCIONES, array_keys($cambios[$modulo] ?? [])), $a));
+        return $permisos;
     };
     $auditar = function ($accion, $id, $nombre, array $antes, array $despues) use ($db, $tm, $tenantId, $usuario) {
         Auditoria::registrar($db, $tm->getDataConnection(), $tenantId, $usuario, ['accion' => $accion, 'modulo' => 'roles',
@@ -61,6 +66,8 @@ try {
         // Los usuarios no tienen filtros guardados, y no todos los módulos se pueden importar
         $importa = $m['codigo'] !== 'usuarios' && Importar::campos($m['codigo'], $definidos);
         $m['acciones'] = array_values(array_diff(Permisos::ACCIONES, $m['codigo'] === 'usuarios' ? ['compartir', 'avanzado'] : [], $importa ? [] : ['importar'], $hayAuditoria ? [] : ['auditoria']));
+        $m['cambios'] = (object)($cambios[$m['codigo']] ?? []);
+        $m['acciones'] = array_merge($m['acciones'], array_keys($cambios[$m['codigo']] ?? []));
     }
     unset($m);
 
@@ -103,6 +110,7 @@ try {
         if ($personas) $fallar(409, 'Tienen este rol: ' . implode(', ', $personas) . '. Primero hay que darles otro en Usuarios');
         $ejecutar('quitar_todos', ['id' => $id]);
         $ejecutar('desactivar', ['id' => $id]);
+        Diseno::quitarRol($db, $tenantId, $id);
         $db->commit();
         $auditar('eliminar', $id, $rol['nombre'], $resumen($rol['nombre'], $antes), []);
         $responder(200, ['success' => true]);

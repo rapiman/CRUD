@@ -7,7 +7,7 @@ class ExportarExcel {
     const TIPO = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
     const ZONA = 'America/Santiago';
     // Posición de cada formato en styles.xml
-    const E_TITULO = 1, E_FECHA = 2, E_FECHA_HORA = 3, E_MILES = 4, E_MILES_DECIMAL = 5, E_TEXTO = 6, E_HORA = 7;
+    const E_TITULO = 1, E_FECHA = 2, E_FECHA_HORA = 3, E_MILES = 4, E_MILES_DECIMAL = 5, E_TEXTO = 6, E_HORA = 7, E_DECIMALES = 8; // 1, 3 y 4 decimales
 
     /** Envía el archivo. Devuelve false, sin enviar nada, si no queda ninguna columna. */
     public static function enviar(array $modulo, array $filas, $pedidas) {
@@ -30,11 +30,12 @@ class ExportarExcel {
         unset($titulos['operate']);
         $campos = $pedidas === null ? array_keys($titulos) : array_unique(explode(',', $pedidas));
         $tipos = array_column($modulo['columnasFormulario'] ?? [], 'type', 'name');
+        $reglas = array_column($modulo['columnasFormulario'] ?? [], 'validations', 'name');
         $columnas = [];
         foreach ($campos as $campo) {
             if (!isset($titulos[$campo])) continue;
             $columnas[] = ['campo' => $campo, 'titulo' => $titulos[$campo],
-                'tipo' => self::tipo($campo, $tipos[$campo] ?? null, $filas)];
+                'tipo' => self::tipo($campo, $tipos[$campo] ?? null, $filas), 'formato' => array_intersect_key((array)($reglas[$campo] ?? []), ['formato' => 1, 'decimales' => 1])];
         }
         return $columnas;
     }
@@ -64,7 +65,7 @@ class ExportarExcel {
     }
 
     /** [contenido XML, atributos, ancho en caracteres] de una celda, o null si va vacía. */
-    private static function celda($v, $tipo) {
+    private static function celda($v, $tipo, array $formato = []) {
         if ($v === null || $v === '' || $v === []) return null;
         if (is_array($v)) $v = json_encode($v, JSON_UNESCAPED_UNICODE);
         if ($tipo === 'estado' || $tipo === 'si_no' || is_bool($v)) {
@@ -77,7 +78,8 @@ class ExportarExcel {
         // Excel guarda 15 cifras: un número más largo, como el de una tarjeta, se dañaría
         $esNumero = is_int($v) || is_float($v) || ($tipo !== 'texto' && is_numeric($v));
         if ($esNumero && strlen(preg_replace('/\D/', '', explode('.', (string)$v)[0])) <= 15) {
-            $estilo = $tipo !== 'precio' ? 0 : ((float)$v == floor((float)$v) ? self::E_MILES : self::E_MILES_DECIMAL);
+            $estilo = $tipo !== 'precio' && !isset($formato['formato']) ? 0 : ((float)$v == floor((float)$v) ? self::E_MILES : self::E_MILES_DECIMAL);
+            if (isset($formato['decimales'])) $estilo = [self::E_MILES, self::E_DECIMALES, self::E_MILES_DECIMAL, self::E_DECIMALES + 1, self::E_DECIMALES + 2][$formato['decimales']];
             return ['<v>' . (is_string($v) ? trim($v) : json_encode($v)) . '</v>', " s=\"$estilo\"", strlen((string)$v) + 3];
         }
         return self::texto($v);
@@ -128,7 +130,7 @@ class ExportarExcel {
         $agregar(1, array_map(function ($c) { return self::texto($c['titulo'], self::E_TITULO); }, $columnas));
         $n = 1;
         foreach ($filas as $fila) {
-            $agregar(++$n, array_map(function ($c) use ($fila) { return self::celda($fila[$c['campo']] ?? null, $c['tipo']); }, $columnas));
+            $agregar(++$n, array_map(function ($c) use ($fila) { return self::celda($fila[$c['campo']] ?? null, $c['tipo'], $c['formato']); }, $columnas));
         }
 
         $cols = '';
@@ -169,13 +171,13 @@ class ExportarExcel {
             'xl/workbook.xml' => "$xml<workbook $main xmlns:r=\"$rel\"><sheets>$enLibro</sheets></workbook>",
             'xl/_rels/workbook.xml.rels' => "$xml<Relationships xmlns=\"$paquete/relationships\">$relaciones"
                 . "<Relationship Id=\"rId$n\" Type=\"$rel/styles\" Target=\"styles.xml\"/></Relationships>",
-            'xl/styles.xml' => "$xml<styleSheet $main><numFmts count=\"2\"><numFmt numFmtId=\"164\" formatCode=\"dd\\-mm\\-yyyy\"/><numFmt numFmtId=\"165\" formatCode=\"dd\\-mm\\-yyyy\\ hh:mm\"/></numFmts>"
+            'xl/styles.xml' => "$xml<styleSheet $main><numFmts count=\"5\"><numFmt numFmtId=\"164\" formatCode=\"dd\\-mm\\-yyyy\"/><numFmt numFmtId=\"165\" formatCode=\"dd\\-mm\\-yyyy\\ hh:mm\"/><numFmt numFmtId=\"166\" formatCode=\"#,##0.0\"/><numFmt numFmtId=\"167\" formatCode=\"#,##0.000\"/><numFmt numFmtId=\"168\" formatCode=\"#,##0.0000\"/></numFmts>"
                 . '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
                 . '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
                 . '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
-                . '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="8">'
+                . '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="11">'
                 . '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
-                . implode('', array_map(function ($f) { return "<xf numFmtId=\"$f\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/>"; }, [164, 165, 3, 4, 49, 20]))
+                . implode('', array_map(function ($f) { return "<xf numFmtId=\"$f\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/>"; }, [164, 165, 3, 4, 49, 20, 166, 167, 168]))
                 . '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
         ] + $archivos);
     }

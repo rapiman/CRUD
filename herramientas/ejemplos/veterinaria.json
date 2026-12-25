@@ -28,7 +28,8 @@
         "servicios": ["ver"],
         "planes": ["ver"],
         "productos": ["ver"],
-        "ventas": ["ver", "crear"]
+        "ventas": ["ver", "crear"],
+        "compras": ["ver", "crear", "editar", "enviar", "recibir"]
       }
     },
     {
@@ -44,7 +45,7 @@
   ],
   "menu": [
     { "nombre": "Atención", "icono": "bi bi-calendar-heart", "modulos": ["citas", "mascotas", "duenos"] },
-    { "nombre": "Tienda", "icono": "bi bi-shop", "modulos": ["ventas", "productos", "planes", "servicios"] },
+    { "nombre": "Tienda", "icono": "bi bi-shop", "modulos": ["ventas", "compras", "productos", "planes", "servicios"] },
     { "nombre": "Equipo", "icono": "bi bi-person-badge", "modulos": ["veterinarios"] }
   ],
   "panel": {
@@ -173,6 +174,34 @@
         { "nombre": "nombre", "requerido": true },
         { "nombre": "precio", "tipo": "number", "min": 0, "requerido": true },
         { "nombre": "stock", "tipo": "number", "min": 0, "defecto": 0, "requerido": true }
+      ]
+    },
+    "compras": {
+      "singular": "Compra", "plural": "Compras", "genero": "F", "icono": "bi bi-bag-check",
+      "ficha": { "titulo": "proveedor", "resumen": ["fecha", "estado"], "pestanas": [{ "nombre": "Archivos", "archivos": true }] },
+      "estados": {
+        "campo": "estado",
+        "bloqueados": ["Por aprobar", "Aprobada", "Recibida", "Anulada"],
+        "cambios": [
+          { "codigo": "enviar", "nombre": "Enviar a aprobación", "de": "Borrador", "a": "Por aprobar" },
+          { "codigo": "aprobar", "nombre": "Aprobar", "de": "Por aprobar", "a": "Aprobada", "otraPersona": true },
+          { "codigo": "rechazar", "nombre": "Rechazar", "de": "Por aprobar", "a": "Borrador", "comentario": true },
+          { "codigo": "recibir", "nombre": "Recibir", "de": "Aprobada", "a": "Recibida", "sp": "sp_compras_recibir" },
+          { "codigo": "anular", "nombre": "Anular", "de": ["Borrador", "Aprobada"], "a": "Anulada", "comentario": true }
+        ]
+      },
+      "campos": [
+        { "nombre": "proveedor", "requerido": true },
+        { "nombre": "fecha", "tipo": "date", "requerido": true },
+        { "nombre": "estado", "tipo": "select", "opciones": ["Borrador", "Por aprobar", "Aprobada", "Recibida", "Anulada"], "defecto": "Borrador" },
+        {
+          "nombre": "productos", "tipo": "hijos", "singular": "Producto", "requerido": true,
+          "campos": [
+            { "nombre": "producto_id", "tipo": "select", "modulo": "productos", "requerido": true },
+            { "nombre": "cantidad", "tipo": "number", "min": 1, "defecto": 1, "requerido": true },
+            { "nombre": "costo", "tipo": "number", "min": 0 }
+          ]
+        }
       ]
     },
     "ventas": {

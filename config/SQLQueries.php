@@ -306,7 +306,7 @@ class SQLQueries {
             'modulos' => "SELECT DISTINCT p.modulo FROM cfg_rol_permisos p JOIN usuarios u ON u.rol_id = p.rol_id
                 WHERE u.id = :usuario_id AND u.tenant_id = :tenant_id AND p.tenant_id = :tenant_id AND u.activo AND p.accion = 'auditoria'",
             'zona' => "SELECT valor::json->>'zonaHoraria' FROM cfg_sistema WHERE tenant_id = :tenant_id AND clave = 'panel.definicion'",
-            'contexto' => "SELECT sp_auditoria_contexto(?::jsonb)",
+            'contexto' => "SELECT set_config('crud.contexto', ?, false)", // también lo usan los estados, sin auditoría
             'registrar' => "SELECT sp_auditoria_registrar(?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb)",
             'listar' => "SELECT sp_auditoria_listar(?::text[], ?::jsonb, ?)",
             'limpiar' => "SELECT sp_auditoria_limpiar(?)"
@@ -323,6 +323,172 @@ class SQLQueries {
             'eliminar' => "UPDATE sis_archivos SET eliminado = now() WHERE id = ? AND eliminado IS NULL",
             'vencidos' => "SELECT id, codigo FROM sis_archivos WHERE eliminado < now() - make_interval(days => ?)",
             'borrar' => "DELETE FROM sis_archivos WHERE id = ?"
+        ];
+    }
+
+    /** Estados con aprobación (config/Estados.php). "definiciones" va a la base de configuración; lo demás, a la del tenant. */
+    public static function estados_con_aprobacion() {
+        return [
+            'definiciones' => "SELECT valor FROM cfg_sistema WHERE tenant_id = :tenant_id AND clave = 'sistema.estados'",
+            'historial' => "SELECT * FROM sis_estados WHERE modulo = ? AND registro_id = ? ORDER BY id DESC",
+            'cambiar' => "SELECT sp_estados_cambiar(?, ?, ?::jsonb, ?, ?)"
+        ];
+    }
+
+    /** Diseño de las pantallas (config/Diseno.php). "modulos" trae los que se pueden diseñar: los de SP genéricos que no son filas de otro. */
+    public static function diseno() {
+        return [
+            'obtener' => "SELECT valor FROM cfg_sistema WHERE tenant_id = :tenant_id AND clave = 'diseno.pantallas'",
+            'guardar' => "INSERT INTO cfg_sistema (tenant_id, clave, valor, tipo_dato) VALUES (:tenant_id, 'diseno.pantallas', :valor, 'string')
+                ON CONFLICT (clave, tenant_id) DO UPDATE SET valor = EXCLUDED.valor, updated_at = CURRENT_TIMESTAMP",
+            'bloquear' => "SELECT pg_advisory_xact_lock(hashtext('diseno.pantallas'), :tenant_id)",
+            // Los que tienen sus propias consultas van con sp vacío, si están en el menú y tienen formulario. Usuarios y el perfil tienen su propia pantalla
+            'modulos' => "SELECT m.codigo, COALESCE(m.sp::text, '') FROM cfg_modulos m WHERE m.tenant_id = :tenant_id AND m.activo AND NOT EXISTS
+                (SELECT 1 FROM cfg_modulo_relaciones_1n r WHERE r.tenant_id = m.tenant_id AND r.tabla_hija = m.codigo)
+                AND (m.sp IS NOT NULL OR (m.codigo NOT IN ('usuarios', 'perfil_usuario') AND EXISTS (SELECT 1 FROM cfg_estructura_menu e WHERE e.modulo_id = m.id)
+                AND EXISTS (SELECT 1 FROM cfg_modulo_columnas_formulario f WHERE f.modulo_id = m.id)))",
+            'roles' => "SELECT r.id, r.nombre, (r.es_super_admin IS TRUE OR EXISTS (SELECT 1 FROM cfg_rol_permisos p WHERE p.rol_id = r.id
+                AND p.tenant_id = r.tenant_id AND p.modulo = :modulo AND p.accion = 'crear')) AS crea
+                FROM cfg_roles r WHERE r.tenant_id = :tenant_id AND r.activo ORDER BY r.es_super_admin IS TRUE DESC, r.nombre"
+        ];
+    }
+
+    /** Campos agregados, eliminados o cambiados desde el diseño (config/Campos.php). "funciones" y "nombre_calculado" van a la base del tenant. */
+    public static function campos() {
+        $modulo = "(SELECT id FROM cfg_modulos WHERE tenant_id = :tenant_id AND codigo = :codigo)";
+        $formulario = "tenant_id = :tenant_id AND modulo_id = $modulo AND nombre = :nombre";
+        $columna = "tenant_id = :tenant_id AND modulo_id = $modulo AND field = :field";
+        return [
+            'agregar_formulario' => "INSERT INTO cfg_modulo_columnas_formulario (tenant_id, modulo_id, nombre, label, tipo, requerido, opciones, validaciones, ancho_columnas, orden)
+                SELECT :tenant_id, m.id, :nombre, :label, :tipo, false, CAST(:opciones AS json), CAST(:validaciones AS json), CAST(:ancho AS integer),
+                (SELECT COALESCE(max(orden), 0) + 1 FROM cfg_modulo_columnas_formulario WHERE modulo_id = m.id) FROM cfg_modulos m WHERE m.id = $modulo",
+            // La columna nueva ocupa el lugar de las acciones, que van al final
+            'correr_acciones' => "UPDATE cfg_modulo_columnas_tabla SET orden = (SELECT max(orden) + 1 FROM cfg_modulo_columnas_tabla WHERE modulo_id = $modulo)
+                WHERE tenant_id = :tenant_id AND modulo_id = $modulo AND field = 'operate'",
+            'agregar_columna' => "INSERT INTO cfg_modulo_columnas_tabla (tenant_id, modulo_id, field, title, sortable, align, orden)
+                SELECT :tenant_id, m.id, :field, :title, true, :align,
+                (SELECT COALESCE(max(orden) FILTER (WHERE field <> 'operate'), 0) + 1 FROM cfg_modulo_columnas_tabla WHERE modulo_id = m.id) FROM cfg_modulos m WHERE m.id = $modulo",
+            // Lista nueva: un módulo con código y descripción
+            'modulo_existe' => "SELECT 1 FROM cfg_modulos WHERE tenant_id = :tenant_id AND codigo = :codigo",
+            'crear_modulo' => "INSERT INTO cfg_modulos (tenant_id, codigo, singular, plural, icono, genero, descripcion, tab_id, table_id, tiene_formulario, orden, sort_field, sort_order, sp)
+                SELECT :tenant_id, :codigo, :singular, :nombre, :icono, :genero, '', :tab, :tabla, true,
+                COALESCE(max(orden) FILTER (WHERE orden < 900), 0) + 1, 'id', 'desc', '{}' FROM cfg_modulos WHERE tenant_id = :tenant_id",
+            'botones' => "INSERT INTO cfg_modulo_acciones (tenant_id, modulo_id, boton_id, orden) SELECT :tenant_id, $modulo, b, b FROM generate_series(1, 3) b",
+            'columna_fija' => "INSERT INTO cfg_modulo_columnas_tabla (tenant_id, modulo_id, field, title, sortable, width, align, orden)
+                VALUES (:tenant_id, $modulo, :field, :title, CAST(:ordenable AS boolean), :ancho, 'center', :orden)",
+            'exigir' => "UPDATE cfg_modulo_columnas_formulario SET requerido = true WHERE tenant_id = :tenant_id AND modulo_id = $modulo",
+            'grupo_listas' => "INSERT INTO cfg_estructura_menu (tenant_id, codigo, nombre, icono, es_grupo, orden)
+                SELECT :tenant_id, 'grupo_listas', 'Listas', 'bi bi-list-ul', true, COALESCE(max(orden) FILTER (WHERE es_grupo), 0) + 1 FROM cfg_estructura_menu
+                WHERE tenant_id = :tenant_id HAVING count(*) FILTER (WHERE codigo = 'grupo_listas') = 0",
+            'al_menu' => "INSERT INTO cfg_estructura_menu (tenant_id, codigo, nombre, es_grupo, grupo_padre_id, modulo_id, orden)
+                SELECT :tenant_id, 'menu_' || :codigo, :codigo, false, g.id, $modulo, (SELECT count(*) + 1 FROM cfg_estructura_menu h WHERE h.grupo_padre_id = g.id)
+                FROM cfg_estructura_menu g WHERE g.tenant_id = :tenant_id AND g.codigo = :grupo AND g.es_grupo",
+            'permiso_ver' => "INSERT INTO cfg_rol_permisos (tenant_id, rol_id, modulo, accion)
+                SELECT DISTINCT tenant_id, rol_id, :codigo, 'ver' FROM cfg_rol_permisos WHERE tenant_id = :tenant_id AND modulo = :origen AND accion = 'ver'",
+            // Roles que llenan el módulo pero no pueden ver la lista, que les saldría vacía
+            'sin_lista' => "SELECT r.nombre FROM cfg_roles r WHERE r.tenant_id = :tenant_id AND r.activo AND r.es_super_admin IS NOT TRUE
+                AND EXISTS (SELECT 1 FROM cfg_rol_permisos p WHERE p.rol_id = r.id AND p.tenant_id = r.tenant_id AND p.modulo = :origen AND p.accion IN ('crear', 'editar'))
+                AND NOT EXISTS (SELECT 1 FROM cfg_rol_permisos p WHERE p.rol_id = r.id AND p.tenant_id = r.tenant_id AND p.modulo = :codigo AND p.accion = 'ver') ORDER BY 1",
+            'nombre_calculado' => "SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.' || :tabla) AND attname = 'nombre' AND attgenerated = 's'",
+            // Columnas que la base arma con esta, como "código - nombre"
+            'calculadas' => "SELECT a.attname FROM pg_attribute a JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+                WHERE a.attrelid = to_regclass('public.' || :tabla) AND a.attgenerated = 's' AND pg_get_expr(d.adbin, d.adrelid) ~ ('\\m' || :campo || '\\M')",
+            'formula' => "UPDATE cfg_modulo_columnas_formulario SET opciones = CAST(:opciones AS json), validaciones = CAST(:validaciones AS json), updated_at = CURRENT_TIMESTAMP WHERE $formulario",
+            'reglas' => "UPDATE cfg_modulo_columnas_formulario SET placeholder = :ayuda, valor_defecto = :defecto, validaciones = CAST(:validaciones AS json),
+                updated_at = CURRENT_TIMESTAMP WHERE $formulario",
+            // Campos que no se pueden repetir, por una restricción de esa sola columna
+            'unicos' => "SELECT a.attname, c.conname FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid AND c.conkey = ARRAY[a.attnum]
+                WHERE c.conrelid = to_regclass('public.' || :tabla) AND c.contype = 'u'",
+            'a_lista' => "UPDATE cfg_modulo_columnas_formulario SET nombre = :nueva, tipo = 'select', valor_defecto = :defecto, opciones = CAST(:opciones AS json),
+                validaciones = NULL, updated_at = CURRENT_TIMESTAMP WHERE $formulario",
+            'renombrar_columna' => "UPDATE cfg_modulo_columnas_tabla SET field = :nueva, align = 'left', editable_inline = false, tipo_editor = NULL, validacion_inline = NULL,
+                updated_at = CURRENT_TIMESTAMP WHERE $columna",
+            'renombrar_orden' => "UPDATE cfg_modulos SET sort_field = :nueva WHERE tenant_id = :tenant_id AND codigo = :codigo AND sort_field = :field",
+            'codigo_primero' => "UPDATE cfg_modulo_columnas_formulario SET orden = (SELECT min(orden) - 1 FROM cfg_modulo_columnas_formulario WHERE modulo_id = $modulo) WHERE $formulario",
+            'columna_primero' => "UPDATE cfg_modulo_columnas_tabla t SET orden = CASE WHEN field = :field THEN i.orden + 1 ELSE t.orden + 1 END
+                FROM (SELECT orden FROM cfg_modulo_columnas_tabla WHERE tenant_id = :tenant_id AND modulo_id = $modulo AND field = 'id') i
+                WHERE t.tenant_id = :tenant_id AND t.modulo_id = $modulo AND t.orden > i.orden",
+            'guardar_codigos' => "INSERT INTO cfg_sistema (tenant_id, clave, valor, tipo_dato) VALUES (:tenant_id, 'sistema.codigos', :valor, 'string')
+                ON CONFLICT (clave, tenant_id) DO UPDATE SET valor = EXCLUDED.valor, updated_at = CURRENT_TIMESTAMP",
+            // Varios registros de otro módulo, o filas propias: cada una con su tabla
+            'relacion_mm' => "INSERT INTO cfg_modulo_relaciones_mm (tenant_id, modulo_id, campo_formulario, tabla_intermedia, columna_principal, columna_relacionada, modulo_relacionado, label)
+                VALUES (:tenant_id, $modulo, :nombre, :tabla, :fk, 'relacionado_id', :relacion, :label)",
+            'relacion_1n' => "INSERT INTO cfg_modulo_relaciones_1n (tenant_id, modulo_padre, campo_formulario, tabla_hija, campo_fk, order_by)
+                VALUES (:tenant_id, :codigo, :nombre, :tabla, :fk, 'id')",
+            'quitar_mm' => "DELETE FROM cfg_modulo_relaciones_mm WHERE tenant_id = :tenant_id AND modulo_id = $modulo AND campo_formulario = :nombre",
+            'quitar_1n' => "DELETE FROM cfg_modulo_relaciones_1n WHERE tenant_id = :tenant_id AND modulo_padre = :codigo AND campo_formulario = :nombre",
+            'columnas_1n' => "UPDATE cfg_modulo_relaciones_1n SET campos_seleccion = :campos WHERE tenant_id = :tenant_id AND tabla_hija = :codigo",
+            'cambiar_columna_fila' => "UPDATE cfg_modulo_columnas_formulario SET label = :label, requerido = CAST(:requerido AS boolean), updated_at = CURRENT_TIMESTAMP WHERE $formulario",
+            'ordenar_formulario' => "UPDATE cfg_modulo_columnas_formulario SET orden = :orden WHERE $formulario",
+            'guardar_vista' => "UPDATE cfg_filtros SET vista = CAST(:vista AS jsonb) WHERE id = :id AND tenant_id = :tenant_id",
+            'eliminar_formulario' => "DELETE FROM cfg_modulo_columnas_formulario WHERE $formulario",
+            'eliminar_columna' => "DELETE FROM cfg_modulo_columnas_tabla WHERE $columna",
+            'cambiar_formulario' => "UPDATE cfg_modulo_columnas_formulario SET tipo = :tipo, valor_defecto = :defecto, opciones = CAST(:opciones AS json),
+                validaciones = CAST(:validaciones AS json), updated_at = CURRENT_TIMESTAMP WHERE $formulario",
+            'cambiar_columna' => "UPDATE cfg_modulo_columnas_tabla SET align = :align, editable_inline = false, tipo_editor = NULL, validacion_inline = NULL,
+                updated_at = CURRENT_TIMESTAMP WHERE $columna",
+            'guardar_fichas' => "UPDATE cfg_sistema SET valor = :valor, updated_at = CURRENT_TIMESTAMP WHERE tenant_id = :tenant_id AND clave = 'sistema.fichas'",
+            'filtros' => "SELECT id, nombre, condiciones, vista, compartido FROM cfg_filtros WHERE tenant_id = :tenant_id AND modulo = :codigo ORDER BY nombre",
+            'funciones' => "SELECT p.proname FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+                AND p.prosrc ~ ('\\m' || :tabla || '\\M') AND p.prosrc ~ ('\\m' || :campo || '\\M') ORDER BY 1"
+        ];
+    }
+
+    /** Deshacer el último cambio (config/Deshacer.php). "columna" y "restricciones" van a la base del tenant. */
+    public static function deshacer() {
+        $modulo = "(SELECT id FROM cfg_modulos WHERE tenant_id = :tenant_id AND codigo = :codigo)";
+        $filas = function ($tabla) use ($modulo) { return "SELECT COALESCE(json_agg(t ORDER BY t.orden, t.id), '[]') FROM $tabla t WHERE t.tenant_id = :tenant_id AND t.modulo_id = $modulo"; };
+        $quitar = function ($tabla) use ($modulo) { return "DELETE FROM $tabla WHERE tenant_id = :tenant_id AND modulo_id = $modulo"; };
+        return [
+            'tabla' => "CREATE TABLE IF NOT EXISTS cfg_deshacer (tenant_id integer NOT NULL, modulo varchar(100) NOT NULL, usuario varchar(200), descripcion text NOT NULL,
+                datos jsonb NOT NULL, creado timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY (tenant_id, modulo))",
+            'existe' => "SELECT to_regclass('public.cfg_deshacer') IS NOT NULL",
+            'ultimo' => "SELECT creado::text AS id, descripcion, usuario FROM cfg_deshacer WHERE tenant_id = :tenant_id AND modulo = :codigo",
+            'datos' => "SELECT datos FROM cfg_deshacer WHERE tenant_id = :tenant_id AND modulo = :codigo AND creado::text = :id",
+            'olvidar' => "DELETE FROM cfg_deshacer WHERE tenant_id = :tenant_id AND modulo = :codigo",
+            'guardar' => "INSERT INTO cfg_deshacer (tenant_id, modulo, usuario, descripcion, datos) VALUES (:tenant_id, :codigo, (SELECT username FROM usuarios WHERE id = :usuario_id), :descripcion, CAST(:datos AS jsonb))",
+            'formulario' => $filas('cfg_modulo_columnas_formulario'), 'listado' => $filas('cfg_modulo_columnas_tabla'),
+            'quitar_formulario' => $quitar('cfg_modulo_columnas_formulario'), 'quitar_listado' => $quitar('cfg_modulo_columnas_tabla'),
+            'poner_formulario' => "INSERT INTO cfg_modulo_columnas_formulario SELECT * FROM json_populate_recordset(NULL::cfg_modulo_columnas_formulario, CAST(:filas AS json))",
+            'poner_listado' => "INSERT INTO cfg_modulo_columnas_tabla SELECT * FROM json_populate_recordset(NULL::cfg_modulo_columnas_tabla, CAST(:filas AS json))",
+            'orden' => "SELECT sort_field FROM cfg_modulos WHERE tenant_id = :tenant_id AND codigo = :codigo",
+            'poner_orden' => "UPDATE cfg_modulos SET sort_field = :orden WHERE tenant_id = :tenant_id AND codigo = :codigo",
+            'columna' => "SELECT format_type(a.atttypid, a.atttypmod) AS tipo, a.attnotnull AS exige, a.attgenerated = 's' AS generada, pg_get_expr(d.adbin, d.adrelid) AS defecto FROM pg_attribute a
+                LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+                WHERE a.attrelid = to_regclass('public.' || :tabla) AND a.attname = :campo AND NOT a.attisdropped",
+            // Solo las que son de esa única columna
+            'restricciones' => "SELECT c.conname, pg_get_constraintdef(c.oid) AS definicion, c.contype FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid AND c.conkey = ARRAY[a.attnum]
+                WHERE c.conrelid = to_regclass('public.' || :tabla) AND a.attname = :campo AND c.contype IN ('f', 'u', 'c')"
+        ];
+    }
+
+    /** Pantalla Módulos (config/Modulos.php). "funciones" va a la base del tenant. */
+    public static function modulos_del_menu() {
+        $modulo = "(SELECT id FROM cfg_modulos WHERE tenant_id = :tenant_id AND codigo = :codigo)";
+        return [
+            'listar' => "SELECT m.codigo, m.plural AS nombre, m.singular, m.genero, m.icono, g.nombre AS grupo, g.codigo AS grupo_codigo, e.activo AS visible FROM cfg_modulos m
+                LEFT JOIN LATERAL (SELECT grupo_padre_id, orden, activo FROM cfg_estructura_menu WHERE modulo_id = m.id AND tenant_id = m.tenant_id ORDER BY id LIMIT 1) e ON true
+                LEFT JOIN cfg_estructura_menu g ON g.id = e.grupo_padre_id
+                WHERE m.tenant_id = :tenant_id ORDER BY g.orden NULLS LAST, g.id, e.orden, m.orden, m.codigo",
+            'grupos' => "SELECT codigo, nombre FROM cfg_estructura_menu WHERE tenant_id = :tenant_id AND es_grupo AND activo AND grupo_padre_id IS NULL ORDER BY orden, id",
+            'grupo_de' => "SELECT g.codigo FROM cfg_estructura_menu e JOIN cfg_estructura_menu g ON g.id = e.grupo_padre_id AND g.es_grupo AND g.activo
+                WHERE e.tenant_id = :tenant_id AND e.modulo_id = $modulo ORDER BY e.id LIMIT 1",
+            'crear_grupo' => "INSERT INTO cfg_estructura_menu (tenant_id, codigo, nombre, icono, es_grupo, orden)
+                SELECT :tenant_id, 'grupo_' || substr(md5(:nombre), 1, 12), :nombre, 'bi bi-folder', true, COALESCE(max(orden) FILTER (WHERE es_grupo), 0) + 1
+                FROM cfg_estructura_menu WHERE tenant_id = :tenant_id RETURNING codigo",
+            'mostrar' => "UPDATE cfg_estructura_menu SET activo = CAST(:visible AS boolean), updated_at = CURRENT_TIMESTAMP WHERE tenant_id = :tenant_id AND modulo_id = $modulo",
+            'cambiar' => "UPDATE cfg_modulos SET plural = :nombre, singular = :singular, genero = :genero, icono = :icono, updated_at = CURRENT_TIMESTAMP WHERE tenant_id = :tenant_id AND codigo = :codigo",
+            'a_grupo' => "UPDATE cfg_estructura_menu e SET grupo_padre_id = g.id, orden = (SELECT COALESCE(max(orden), 0) + 1 FROM cfg_estructura_menu h WHERE h.grupo_padre_id = g.id), updated_at = CURRENT_TIMESTAMP
+                FROM cfg_estructura_menu g WHERE g.tenant_id = :tenant_id AND g.codigo = :grupo AND g.es_grupo AND e.tenant_id = :tenant_id AND e.modulo_id = $modulo",
+            'del_grupo' => "SELECT e.id, m.codigo FROM cfg_estructura_menu e LEFT JOIN cfg_modulos m ON m.id = e.modulo_id WHERE e.tenant_id = :tenant_id AND e.grupo_padre_id =
+                (SELECT grupo_padre_id FROM cfg_estructura_menu WHERE tenant_id = :tenant_id AND modulo_id = $modulo ORDER BY id LIMIT 1) ORDER BY e.orden, m.orden, m.codigo",
+            'ordenar' => "UPDATE cfg_estructura_menu SET orden = :orden WHERE tenant_id = :tenant_id AND id = :id",
+            'filas' => "SELECT 1 FROM cfg_modulo_relaciones_1n WHERE tenant_id = :tenant_id AND modulo_padre = :codigo
+                UNION ALL SELECT 1 FROM cfg_modulo_relaciones_mm WHERE modulo_id = $modulo OR (modulo_relacionado = :codigo AND modulo_id IN (SELECT id FROM cfg_modulos WHERE tenant_id = :tenant_id))",
+            'funciones' => "SELECT p.proname FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ ('\\m' || :tabla || '\\M') ORDER BY 1",
+            'quitar_menu' => "DELETE FROM cfg_estructura_menu WHERE tenant_id = :tenant_id AND modulo_id = $modulo",
+            'quitar_permisos' => "DELETE FROM cfg_rol_permisos WHERE tenant_id = :tenant_id AND modulo = :codigo",
+            'quitar' => "DELETE FROM cfg_modulos WHERE tenant_id = :tenant_id AND codigo = :codigo" // sus campos, columnas y botones se borran con él
         ];
     }
 
@@ -448,6 +614,7 @@ class SQLQueries {
 
     public static function permisos() {
         return [
+            'solo_consulta' => "SELECT valor FROM cfg_sistema WHERE tenant_id = :tenant_id AND clave = 'sistema.soloConsulta'",
             'verificar' => "SELECT sp_verificar_permiso(:rol_id, :tenant_id, :modulo, :accion) as tiene_permiso",
             'obtener_usuario' => "SELECT sp_obtener_permisos_usuario(:usuario_id, :tenant_id) as permisos",
             'obtener_rol' => "SELECT * FROM sp_obtener_permisos_rol(:rol_id, :tenant_id)",

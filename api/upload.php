@@ -10,6 +10,7 @@ header('Access-Control-Allow-Headers: Content-Type, X-Tenant-Code, X-Session-Tok
 require_once __DIR__ . '/../config/TenantConnectionManager.php';
 require_once __DIR__ . '/../config/Sesion.php';
 require_once __DIR__ . '/../config/Permisos.php';
+require_once __DIR__ . '/../config/Diseno.php';
 
 class UploadAPI {
     private $uploadDir = '../uploads/productos/';
@@ -99,11 +100,9 @@ class UploadAPI {
     /** El campo debe ser de tipo archivo en ese módulo, y el rol poder crear o editar sus registros. */
     private function puedeSubir($tenantManager, $usuarioId, $modulo, $campo) {
         $tenantId = $tenantManager->getTenantId();
-        $stmt = $tenantManager->getConfigConnection()->prepare(SQLQueries::configuracion_sistema()['obtener_completa']);
-        $stmt->execute(['tenant_id' => $tenantId]);
-        $config = json_decode((string)$stmt->fetchColumn(), true);
+        $config = Diseno::configuracion($tenantManager->getConfigConnection(), $tenantId);
         foreach ($config['modulos'][$modulo]['columnasFormulario'] ?? [] as $c) {
-            if ($c['name'] === $campo && $c['type'] === 'file') {
+            if ($c['name'] === $campo && $c['type'] === 'file' && Diseno::seEscribe($c, true)) {
                 $permisos = new Permisos();
                 return $permisos->verificarPermiso($usuarioId, $modulo, 'crear', $tenantId)
                     || $permisos->verificarPermiso($usuarioId, $modulo, 'editar', $tenantId);

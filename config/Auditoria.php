@@ -18,10 +18,9 @@ class Auditoria {
         return $valor === false ? null : (json_decode($valor, true) ?: []);
     }
 
-    /** Informa a la base quién hace los cambios de esta petición. Devuelve la definición, o null si no se usa. */
+    /** Informa a la base quién hace los cambios de esta petición, también para los estados. Devuelve la definición, o null si no se usa. */
     public static function contexto(PDO $config, PDO $datos, $tenantId, $usuarioId, $origen = 'pantalla') {
         $definicion = self::definicion($config, $tenantId);
-        if ($definicion === null) return null;
         $stmt = $config->prepare(SQLQueries::auditoria()['quien']);
         $stmt->execute(['usuario_id' => $usuarioId, 'tenant_id' => $tenantId]);
         $quien = $stmt->fetch(PDO::FETCH_ASSOC) ?: ['usuario' => '(desconocido)', 'rol' => null];
@@ -80,7 +79,7 @@ class Auditoria {
                 if ($c['type'] === 'relation-1n') {
                     foreach ((array)$valor as $hija) $reunir($c['options']['moduloHijo'], (array)$hija);
                 } elseif (!empty($c['options']['modulo'])) {
-                    $clave = $c['options']['modulo'] . '.' . ($c['options']['campoNombre'] ?? 'nombre');
+                    $clave = $c['options']['modulo'] . '.' . ($c['options']['mostrar'] ?? $c['options']['campoNombre'] ?? 'nombre');
                     foreach ((array)$valor as $id) $ids[$clave][(int)$id] = true;
                 }
             }

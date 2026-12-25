@@ -40,6 +40,67 @@ const GENERADOR_CONFIG_DEFAULT = {
 };
 // ============================================================================
 
+// Formatos que ofrece el diseñador para un texto. Los revisa también config/Validar.php
+const FORMATOS_CAMPO = {
+    '^[0-9]+$': 'Solo números',
+    '^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]+$': 'Solo letras',
+    '^[A-Za-z0-9]+$': 'Solo letras sin tilde y números, sin espacios'
+};
+
+/** Un número como lo pide su campo: formato "dinero" y decimales. null si el campo no pide nada, y se ve como está escrito. */
+function formatoNumero(campo, valor) {
+    const { formato, decimales } = campo?.validations || {};
+    if ((!formato && decimales === undefined) || valor === null || valor === undefined || valor === '' || isNaN(valor)) return null;
+    const n = Number(valor), texto = Math.abs(n).toLocaleString('es-CL', { useGrouping: true, minimumFractionDigits: decimales ?? 0, maximumFractionDigits: decimales ?? 6 });
+    return `${n < 0 && /[1-9]/.test(texto) ? '-' : ''}${formato === 'dinero' ? '$ ' : ''}${texto}`;
+}
+
+/** La misma cuenta que hace la base (config/Formula.php). "valor" entrega el dato de un campo. null si no hay resultado. */
+function calcularFormula(formula, valor) {
+    const piezas = formula.split(' '), usados = piezas.filter(p => p[0] === '[').map(p => valor(p.slice(1, -1)));
+    const vacio = v => v === null || v === undefined || v === '' || isNaN(v);
+    if (usados.every(vacio)) return null;
+    let i = 0;
+    const factor = () => {
+        const p = piezas[i++];
+        if (p === '-') { const x = factor(); return x === null ? null : -x; }
+        if (p === '(') { const x = suma(); i++; return x; }
+        if (p[0] !== '[') return Number(p);
+        const v = valor(p.slice(1, -1));
+        return vacio(v) ? 0 : Number(v);
+    };
+    const producto = () => {
+        let x = factor();
+        while (['*', '/'].includes(piezas[i])) {
+            const por = piezas[i++] === '*', y = factor();
+            x = x === null || y === null || (!por && y === 0) ? null : por ? x * y : x / y;
+        }
+        return x;
+    };
+    const suma = () => {
+        let x = producto();
+        while (['+', '-'].includes(piezas[i])) {
+            const mas = piezas[i++] === '+', y = producto();
+            x = x === null || y === null ? null : mas ? x + y : x - y;
+        }
+        return x;
+    };
+    const total = suma();
+    return total === null ? null : Number(total.toFixed(6));
+}
+
+/** Los campos calculados siguen lo que se va escribiendo. Los de una fila miran solo esa fila. */
+function recalcular(lugar) {
+    const grupo = e => e.closest('[id$="-form-fields"]') || e.closest('form');
+    lugar?.querySelectorAll('[data-formula]').forEach(e => {
+        if (grupo(e) !== lugar) return;
+        const campo = JSON.parse(e.dataset.formula), entradas = [...lugar.querySelectorAll('input[name]')].filter(x => grupo(x) === lugar);
+        const v = calcularFormula(campo.formula, n => { const x = entradas.find(x => x.name === n); return x ? x.value : campo.datos[n]; });
+        e.textContent = formatoNumero(campo, v) ?? v ?? '-';
+    });
+}
+document.addEventListener('input', e => recalcular(e.target.closest?.('[id$="-form-fields"]') || e.target.closest?.('form')));
+
 class GeneradorHTML {
     constructor() {
         this.config = null;
@@ -104,7 +165,7 @@ class GeneradorHTML {
 						
 						<!-- cfg: Menú de módulos (SOLO en móvil dentro del navbar) -->
 						<!-- Usa la misma estructura de grupos que el sidebar -->
-						<div class="d-lg-none mb-3">
+						<div class="d-lg-none mb-3" id="menu-movil">
 							${this.generarMenuLateralParaNavbar()}
 						</div>
 						
@@ -119,6 +180,13 @@ class GeneradorHTML {
 		`;
 	}
 	
+	// Roles, Módulos y Auditoría, si la persona puede verlas. Van en el grupo de Usuarios; sin ese grupo, al final del menú
+	itemsAdministracion(clase, grupo = null) {
+		const conUsuarios = (this.config.estructuraMenu || []).find(g => g.submenus.includes('usuarios') && this.config.modulos.usuarios && auth?.obtenerModulosPermitidos()?.includes('usuarios'));
+		if (conUsuarios?.id !== grupo?.id) return '';
+		return (window.roles?.itemMenu(clase, grupo?.id) || '') + (window.modulos?.itemMenu(clase, grupo?.id) || '') + (window.auditoria?.itemMenu(clase) || '');
+	}
+
 	// cfg: Generar menú lateral para el navbar (móvil) - MISMA ESTRUCTURA QUE SIDEBAR
 	generarMenuLateralParaNavbar() {
 		const estructuraMenu = this.config.estructuraMenu || [];
@@ -169,13 +237,12 @@ class GeneradorHTML {
 				`;
 			});
 			
-			menuHTML += `
+			menuHTML += `<li class="nav-item">${this.itemsAdministracion('nav-link ps-4', grupo)}</li>
 					</ul>
 				</div>
 			`;
 		});
-		menuHTML += window.roles?.itemMenu('nav-link ps-3') || '';
-		menuHTML += window.auditoria?.itemMenu('nav-link ps-3') || '';
+		menuHTML += this.itemsAdministracion('nav-link ps-3');
 		
 		return menuHTML;
 	}
@@ -241,7 +308,7 @@ class GeneradorHTML {
 					   role="button" data-bs-toggle="dropdown" aria-expanded="false">
 						<i class="${usuario.avatar || 'bi bi-person-circle'} me-2 fs-5"></i>
 						<div class="d-flex flex-column align-items-start">
-							<span class="fw-semibold">${usuario.nombre}</span>
+							<span class="fw-semibold nombre-usuario">${usuario.nombre}</span>
 							<small class="text-muted" style="font-size: 0.75rem; line-height: 1;">${rolTexto}</small>
 						</div>
 					</a>
@@ -270,7 +337,7 @@ class GeneradorHTML {
 						<div class="d-flex align-items-center mb-3">
 							<i class="${usuario.avatar || 'bi bi-person-circle'} me-2 fs-3"></i>
 							<div class="d-flex flex-column">
-								<strong>${usuario.nombre}</strong>
+								<strong class="nombre-usuario">${usuario.nombre}</strong>
 								<small class="text-muted">${rolTexto}</small>
 							</div>
 						</div>
@@ -531,6 +598,7 @@ class GeneradorHTML {
 				` : ''}
 				${window.importar?.boton(modulo) || ''}
 				${window.auditoria?.boton(modulo) || ''}
+				${window.disenador?.boton(modulo) || ''}
 			</div>
 			
 			<table id="${tableId}" 
@@ -826,10 +894,23 @@ class GeneradorHTML {
 		return String(valor ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 	}
 
+	/** Resultado de un campo calculado. Lleva los datos que no están en el formulario, por si la fórmula los usa. */
+	celdaCalculada(campo, datos) {
+		const { formula } = campo.options, usa = [...formula.matchAll(/\[([^\]]+)\]/g)].map(m => m[1]);
+		const guardado = { formula, validations: campo.validations || {}, datos: Object.fromEntries(usa.map(n => [n, datos?.[n] ?? null])) };
+		const v = calcularFormula(formula, n => guardado.datos[n]);
+		return `<div class="form-control-plaintext" data-formula="${this.escaparHTML(JSON.stringify(guardado))}">${this.escaparHTML(formatoNumero(campo, v) ?? v ?? '-')}</div>`;
+	}
+
 	// Generar HTML de campo individual del formulario
 	generarCampoFormularioHTML(campo, datos = null) {
 		const valor = datos ? datos[campo.name] : (campo.default ?? '');
 		const reglas = campo.validations || {};
+		
+		// Solo lectura por el diseño: el texto lo prepara ModalManager.fijarBloqueados
+		if (campo.fijo !== undefined) return campo.fijo;
+		
+		if (campo.options?.formula) return `<label class="form-label">${this.escaparHTML(campo.label)}</label>${this.celdaCalculada(campo, datos)}`;
 		
 		// NUEVO: Si el campo es tipo "solo_lectura"
 		if (campo.type === 'solo_lectura') {
@@ -867,8 +948,8 @@ class GeneradorHTML {
 			case 'number':
 				html += `<input type="${campo.type}" class="form-control" id="${campo.name}" name="${campo.name}" 
 						 value="${this.escaparHTML(valor)}" ${requiredAttr} ${readonlyAttr}
-						 placeholder="${campo.placeholder || ''}"
-						 ${['min', 'max', 'step'].map(r => reglas[r] !== undefined ? `${r}="${reglas[r]}"` : '').join(' ')}>`;
+						 placeholder="${this.escaparHTML(campo.placeholder || '')}" ${reglas.pattern && FORMATOS_CAMPO[reglas.pattern] ? `title="Debe tener ${FORMATOS_CAMPO[reglas.pattern].toLowerCase()}"` : ''}
+						 ${['min', 'max', 'step', 'minLength', 'maxLength', 'pattern'].map(r => reglas[r] !== undefined ? `${r.toLowerCase()}="${this.escaparHTML(reglas[r])}"` : '').join(' ')}>`;
 				break;
 				
 			case 'date':
@@ -899,7 +980,8 @@ class GeneradorHTML {
 				
 			case 'textarea':
 				html += `<textarea class="form-control" id="${campo.name}" name="${campo.name}" 
-						 rows="4" ${requiredAttr} ${readonlyAttr} placeholder="${campo.placeholder || ''}">${this.escaparHTML(valor)}</textarea>`;
+						 rows="4" ${requiredAttr} ${readonlyAttr} placeholder="${this.escaparHTML(campo.placeholder || '')}"
+						 ${['minLength', 'maxLength'].map(r => reglas[r] !== undefined ? `${r.toLowerCase()}="${this.escaparHTML(reglas[r])}"` : '').join(' ')}>${this.escaparHTML(valor)}</textarea>`;
 				break;
 				
 			case 'select':
@@ -907,8 +989,11 @@ class GeneradorHTML {
 				html += `<option value="">Seleccione...</option>`;
 				(campo.options || []).forEach(opt => {
 					const selected = valor == opt.value ? 'selected' : '';
+					if (opt.inactiva && !selected) return; // ya no se ofrece; la conserva el registro que la tenía
 					html += `<option value="${this.escaparHTML(opt.value)}" ${selected}>${this.escaparHTML(opt.text)}</option>`;
 				});
+				// Un dato guardado que no está entre las opciones se conserva: sin esto, guardar el registro lo borraría
+				if (datos && (valor ?? '') !== '' && !(campo.options || []).some(opt => valor == opt.value)) html += `<option value="${this.escaparHTML(valor)}" selected>${this.escaparHTML(valor)}</option>`;
 				html += `</select>`;
 				break;
 				
@@ -932,17 +1017,19 @@ class GeneradorHTML {
 				
 			case 'file':
 				const validaciones = reglas;
+				const conImagen = !!(datos && datos[campo.name] && datos[campo.name] !== 'null');
 				
 				// ⭐ Si hay datos (modo edición) y hay una imagen, mostrarla
 				let previewHTML = '';
-				if (datos && datos[campo.name] && datos[campo.name] !== 'null') {
-					const imagenUrl = datos[campo.name];
+				if (conImagen) {
+					const imagenUrl = this.escaparHTML(datos[campo.name]);
 					previewHTML = `
 						<div class="mt-2 mb-2">
 							<label class="form-label text-muted small">Imagen actual:</label>
 							<div>
 								<img src="${imagenUrl}" class="img-thumbnail" style="max-width: 150px; max-height: 150px; object-fit: cover;">
 							</div>
+							${campo.quitable ? `<label class="mt-1"><input type="checkbox" class="form-check-input" id="${campo.name}_quitar"> Quitar la imagen</label>` : ''}
 						</div>
 					`;
 				}
@@ -955,7 +1042,7 @@ class GeneradorHTML {
 						id="${campo.name}" 
 						name="${campo.name}"
 						accept="${validaciones.accept || 'image/*'}"
-						${requiredAttr}
+						${conImagen ? '' : requiredAttr}
 					>
 					<small class="form-text text-muted">
 						${datos && datos[campo.name] ? 'Selecciona una nueva imagen para reemplazar la actual' : 'Selecciona una imagen'}
@@ -980,7 +1067,7 @@ class GeneradorHTML {
 		}
 		
 		if (campo.placeholder && campo.type !== 'checkbox') {
-			html += `<div class="form-text">${campo.placeholder}</div>`;
+			html += `<div class="form-text">${this.escaparHTML(campo.placeholder)}</div>`;
 		}
 		
 		// No cerrar div aquí, lo maneja generarFormularioHTML
@@ -1144,10 +1231,9 @@ class GeneradorHTML {
 			`;
 		});
 		
-		menuHTML += '</div>';
+		menuHTML += this.itemsAdministracion('list-group-item list-group-item-action ps-5 border-0', grupo) + '</div>';
 	});
-	menuHTML += window.roles?.itemMenu('list-group-item list-group-item-action border-0') || '';
-	menuHTML += window.auditoria?.itemMenu('list-group-item list-group-item-action border-0') || '';
+	menuHTML += this.itemsAdministracion('list-group-item list-group-item-action border-0');
 	
 	return menuHTML;
 	}
@@ -1350,7 +1436,7 @@ class GeneradorHTML {
 				<!-- Lista de items seleccionados -->
 				<div class="selected-items-container mb-3">
 					<label class="form-label">
-						${config.nombrePlural} <span class="badge bg-primary ms-2" id="${containerId}-count">0</span>
+						${config.titulo || config.nombrePlural} <span class="badge bg-primary ms-2" id="${containerId}-count">0</span>
 					</label>
 					<div class="selected-items" id="${containerId}-selected">
 						<div class="text-muted fst-italic">
