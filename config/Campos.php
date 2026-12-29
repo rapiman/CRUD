@@ -266,7 +266,7 @@ class Campos {
         }
     }
 
-    private static function identificador(PDO $config, $etiqueta) {
+    public static function identificador(PDO $config, $etiqueta) {
         $base = strtr(mb_strtolower($etiqueta, 'UTF-8'), ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n']);
         $base = trim(preg_replace('/[^a-z0-9]+/', '_', $base), '_');
         if (!preg_match('/^[a-z]/', $base)) $base = rtrim("campo_$base", '_');

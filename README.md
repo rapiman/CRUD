@@ -12,6 +12,7 @@ Usa PHP, PostgreSQL y Bootstrap. Para instalarla, seguir [INSTALAR.md](INSTALAR.
 - Diseñador de pantalla: orden, nombres y visibilidad de campos, columnas y pestañas, para todos o por rol.
 - Campos y módulos nuevos desde la pantalla, con listas, tablas de filas y campos calculados.
 - API REST para que una IA use el sistema con un token y los permisos de un rol. Los usuarios, roles y tokens quedan fuera.
+- Superadmin: una cuenta aparte que crea y desactiva tenants y administra a sus usuarios ADMIN, sin entrar a ellos.
 - Roles y permisos por módulo, panel de inicio, avisos por correo y auditoría.
 
 ## Licencia

@@ -9,6 +9,7 @@
  *   php herramientas/crear_tenant.php definicion.json --agregar    agrega al tenant existente los módulos y campos que falten
  *
  * La clave del primer usuario se pide por teclado (o en la variable CLAVE_ADMIN).
+ * También lo usa la pantalla del superadmin, por config/AltaTenant.php: ahí la definición y la clave no salen de un archivo ni del teclado.
  * Las credenciales de PostgreSQL salen de config/db.local.php.
  * Ejemplo de definición: herramientas/ejemplos/veterinaria.json
  *
@@ -30,7 +31,7 @@
  *   le agrega otras en "pestanas", y elige con "titulo" y "resumen" los campos que identifican el registro. Todo es opcional.
  *   Una pestaña con "archivos": true permite adjuntar documentos y fotos a cada registro (config/Archivos.php).
  */
-if (PHP_SAPI !== 'cli') {
+if (PHP_SAPI !== 'cli' && !class_exists('AltaTenant', false)) {
     http_response_code(404);
     exit;
 }
@@ -64,6 +65,7 @@ const CAMPOS_EXCLUIDOS = Campos::EXCLUIDOS;
 // ---------------------------------------------------------------------------
 
 function fallar(array $errores) {
+    if (class_exists('AltaTenant', false)) throw new ErrorAlta(implode('; ', $errores));
     fwrite(STDERR, "No se hizo ningún cambio. Hay que corregir:\n  - " . implode("\n  - ", $errores) . "\n");
     exit(1);
 }
@@ -131,10 +133,11 @@ function revisarCampo(array $c, $lugar, array $modulos, array $reservadas, $esHi
 
 /** Devuelve la definición completa y validada, o termina con la lista de errores. */
 function leerDefinicion($archivo, array $reservadas) {
-    if (!is_readable($archivo)) {
+    $dePantalla = class_exists('AltaTenant', false);
+    if (!$dePantalla && !is_readable($archivo)) {
         fallar(["No se puede leer el archivo $archivo"]);
     }
-    $def = json_decode(file_get_contents($archivo), true);
+    $def = $dePantalla ? AltaTenant::$definicion : json_decode(file_get_contents($archivo), true);
     if (!is_array($def)) {
         fallar(['El archivo no es un JSON válido: ' . json_last_error_msg()]);
     }
@@ -1168,7 +1171,7 @@ function ponerSecuenciasAlDia(PDO $db) {
 }
 
 function pedirClave() {
-    $clave = getenv('CLAVE_ADMIN');
+    $clave = class_exists('AltaTenant', false) ? AltaTenant::$clave : getenv('CLAVE_ADMIN');
     if ($clave === false) {
         fwrite(STDERR, 'Clave del primer usuario (no se muestra): ');
         shell_exec('stty -echo 2>/dev/null');
@@ -1356,6 +1359,7 @@ try {
     if ($datos && $datos->inTransaction()) $datos->rollBack();
     $datos = null;
     if ($baseCreada) $config->exec("DROP DATABASE {$t['base']}"); // la creó esta misma ejecución y quedó sin uso
+    if (class_exists('AltaTenant', false)) throw $e; // la pantalla no muestra los errores de la base
     fallar([$e->getMessage()]);
 }
 

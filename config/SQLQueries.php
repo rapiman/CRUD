@@ -314,6 +314,33 @@ class SQLQueries {
         ];
     }
 
+    /** Superadmin (config/Superadmin.php). Las tablas están en herramientas/sql/superadmin.sql. */
+    public static function superadmin() {
+        $tenants = "SELECT c.tenant_id AS id, c.valor AS codigo, max(o.valor) FILTER (WHERE o.clave = 'branding.nombre') AS nombre, max(o.valor) FILTER (WHERE o.clave = 'branding.nombreCorto') AS nombre_corto,
+                max(o.valor) FILTER (WHERE o.clave = 'tenant.data_db_name') AS base, max(o.valor) FILTER (WHERE o.clave = 'tenant.activo') AS activo
+                FROM cfg_sistema c JOIN cfg_sistema o ON o.tenant_id = c.tenant_id WHERE c.clave = 'tenant.codigo'";
+        // Los que tienen un rol de administrador, sin las identidades de los tokens de la API
+        $admins = "FROM usuarios u JOIN cfg_roles r ON r.id = u.rol_id AND r.tenant_id = u.tenant_id WHERE r.es_super_admin AND u.password_hash <> '!api'";
+        return [
+            'por_nombre' => "SELECT id, username, password_hash, activo FROM cfg_superadmins WHERE lower(username) = lower(:username)",
+            'crear' => "INSERT INTO cfg_superadmins (username, password_hash) VALUES (:username, :hash)",
+            'cambiar_clave' => "UPDATE cfg_superadmins SET password_hash = :hash WHERE id = :id",
+            'abrir' => "INSERT INTO cfg_superadmin_sesiones (token_hash, superadmin_id, ip) VALUES (:hash, :id, :ip)",
+            'validar' => "UPDATE cfg_superadmin_sesiones s SET expira = now() + interval '2 hours' FROM cfg_superadmins a
+                WHERE s.token_hash = :hash AND s.expira > now() AND a.id = s.superadmin_id AND a.activo RETURNING a.id, a.username, a.password_hash",
+            'cerrar' => "DELETE FROM cfg_superadmin_sesiones WHERE token_hash = :hash OR expira < now()",
+            'cerrar_todas' => "DELETE FROM cfg_superadmin_sesiones WHERE superadmin_id = :id AND token_hash <> :excepto",
+            'anotar' => "INSERT INTO cfg_superadmin_registro (superadmin, accion, tenant, detalle, ip) VALUES (:superadmin, :accion, :tenant, CAST(:detalle AS jsonb), :ip)",
+            'tenants' => "$tenants GROUP BY c.tenant_id, c.valor ORDER BY c.tenant_id",
+            'tenant' => "$tenants AND c.valor = :codigo GROUP BY c.tenant_id, c.valor",
+            'poner_clave' => "UPDATE cfg_sistema SET valor = :valor WHERE tenant_id = :tenant_id AND clave = :clave",
+            'admins' => "SELECT u.id, u.tenant_id, u.username, u.nombre, u.apellido, u.email, u.telefono, u.activo, (SELECT max(s.creada) FROM sesiones s WHERE s.usuario_id = u.id) AS ingreso
+                $admins ORDER BY u.activo DESC, u.username",
+            'admin' => "SELECT u.username, u.nombre, u.apellido, u.email, u.telefono, u.activo, u.rol_id, r.codigo AS rol $admins AND u.id = :id AND u.tenant_id = :tenant_id",
+            'rol_admin' => "SELECT id FROM cfg_roles WHERE tenant_id = :tenant_id AND es_super_admin AND activo ORDER BY codigo <> 'ADMIN', id LIMIT 1"
+        ];
+    }
+
     /** Tokens de la API para IA (api/v1.php y api/tokens.php). La tabla está en herramientas/sql/api_tokens.sql. */
     public static function api_tokens() {
         return [

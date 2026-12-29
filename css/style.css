@@ -2296,3 +2296,18 @@ fieldset:disabled .filtros-fila .btn-close, fieldset:disabled .filtros-editar { 
     .disenador-agregar-pestana { min-width: 44px; border-left: 1px solid #e2e8f0; }
 }
 .disenador .module-toolbar-info { flex-shrink: 0; max-width: 45%; }
+
+/* Pantalla del superadmin (superadmin.html) */
+body.super { padding-top: 0; }
+.super-tenant .btn-link { padding-left: 0; box-shadow: none; }
+.super-barra { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: .75rem; padding: .75rem 1rem; background: #fff; border-bottom: 1px solid #e3e6ea; }
+.super-barra h1 { margin: 0 auto 0 0; font-size: 1.15rem; font-weight: 600; }
+.super-lista { max-width: 860px; margin: 0 auto; padding: 1rem; }
+.super-tenant { margin-bottom: 1rem; padding: 1rem 1.25rem; background: #fff; border: 1px solid #e3e6ea; border-radius: 10px; }
+.super-titulo { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .75rem; }
+.super-tenant h2 { margin: 0; font-size: 1.05rem; font-weight: 600; }
+.super-tenant h2 .badge { font-size: .7rem; vertical-align: middle; }
+.super-tenant h3 { margin: 1rem 0 .25rem; font-size: .8rem; font-weight: 600; color: #64748b; }
+.super-tenant ul { margin: 0; padding: 0; list-style: none; }
+.super-tenant li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .5rem 0; border-top: 1px solid #eef2f7; }
+.super-tenant li > div { min-width: 0; overflow-wrap: anywhere; }

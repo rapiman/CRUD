@@ -11,6 +11,7 @@ Hace falta un servidor web con PHP 8.1 o superior (extensiones `pgsql` y `mbstri
    psql -v ON_ERROR_STOP=1 -1 -d configuraciones_db -f herramientas/sql/configuraciones_db.sql
    psql -v ON_ERROR_STOP=1 -1 -d configuraciones_db -f herramientas/sql/sp_ingresos.sql
    psql -v ON_ERROR_STOP=1 -1 -d configuraciones_db -f herramientas/sql/api_tokens.sql
+   psql -v ON_ERROR_STOP=1 -1 -d configuraciones_db -f herramientas/sql/superadmin.sql
    ```
 
 2. Copiar `config/db.local.php.example` como `config/db.local.php` y completar servidor, usuario y clave de PostgreSQL. El usuario debe poder crear bases. Para enviar correos, hacer lo mismo con `config/mail.local.php.example`.
@@ -36,5 +37,6 @@ Opcional:
 - Archivos adjuntos: crear `/var/lib/crud-archivos`, del usuario del servidor web y con permisos 750.
 - Avisos por correo: instalar `herramientas/systemd/crud-avisos.service` y `crud-avisos.timer`, ajustando la ruta.
 - API para IA: con `"api": true` en el archivo del tenant, un administrador crea los tokens en Administración, Acceso de IA. Debe usarse con HTTPS. `GET api/v1.php` con el encabezado `Authorization: Bearer` entrega la guía de rutas. Para quitarla, `"api": false`.
+- Superadmin: `php herramientas/superadmin.php nombre` crea una cuenta aparte, con la clave por teclado. Con ella se ingresa en `superadmin.html` para crear tenants y administrar a sus usuarios ADMIN. El mismo comando cambia la clave. Debe usarse con HTTPS.
 
 `configuraciones_db.sql` corresponde a la estructura del 2026-12-25. La tabla `cfg_deshacer`, que guarda el último cambio del diseñador para poder deshacerlo, la crea el sistema cuando se usa. Si cambia una tabla o función de `configuraciones_db`, hay que actualizarlo.
