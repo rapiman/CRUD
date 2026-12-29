@@ -2,7 +2,7 @@
 /**
  * Administración de los tenants y de sus usuarios ADMIN, para superadmin.html. Usa su propia sesión (X-Superadmin-Token), no la de un tenant.
  *   GET                     los tenants con sus ADMIN, y las plantillas para crear otro
- *   POST {accion, ...}      ingresar, salir, cambiar_clave, bases, tablas, importar, importar_cargar, importar_estado, crear_tenant, guardar_tenant, guardar_admin
+ *   POST {accion, ...}      ingresar, salir, cambiar_clave, tokens, crear_token, anular_token, bases, tablas, importar, importar_cargar, importar_estado, crear_tenant, guardar_tenant, guardar_admin
  *   POST ?importar=base&desde=n   un trozo de un respaldo, tal cual (config/ImportarBase.php)
  */
 ini_set('display_errors', '0');
@@ -47,6 +47,13 @@ try {
         case 'cambiar_clave':
             $super->cambiarClave($d['actual'] ?? null, $d['nueva'] ?? null);
             break;
+        case 'tokens':
+            $responder(200, ['success' => true, 'data' => ['tokens' => $super->tokens(), 'dias' => Superadmin::DIAS]]);
+        case 'crear_token':
+            $responder(201, ['success' => true, 'data' => $super->crearToken($d)]);
+        case 'anular_token':
+            $super->anularToken($d['id'] ?? null);
+            break;
         case 'bases':
             $responder(200, ['success' => true, 'data' => AltaTenant::bases($db)]);
         case 'tablas':
@@ -62,9 +69,7 @@ try {
         case 'importar_estado':
             $responder(200, ['success' => true, 'data' => ImportarBase::estado($d['base'] ?? null)]);
         case 'crear_tenant':
-            $codigo = AltaTenant::desdeFormulario($db, $d);
-            $super->anotar('crear_tenant', $codigo, ['plantilla' => $d['plantilla'] ?? '', 'origen' => array_diff_key($d['origen'] ?? [], ['tablas' => 1]), 'admin' => $d['admin']['username']]);
-            $responder(201, ['success' => true, 'data' => ['codigo' => $codigo]]);
+            $responder(201, ['success' => true, 'data' => ['codigo' => AltaTenant::pedida($db, $super, $d)]]);
         case 'guardar_tenant':
             $super->guardarTenant($d);
             break;

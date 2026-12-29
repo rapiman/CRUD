@@ -330,6 +330,12 @@ class SQLQueries {
                 WHERE s.token_hash = :hash AND s.expira > now() AND a.id = s.superadmin_id AND a.activo RETURNING a.id, a.username, a.password_hash",
             'cerrar' => "DELETE FROM cfg_superadmin_sesiones WHERE token_hash = :hash OR expira < now()",
             'cerrar_todas' => "DELETE FROM cfg_superadmin_sesiones WHERE superadmin_id = :id AND token_hash <> :excepto",
+            'token_validar' => "UPDATE cfg_superadmin_tokens t SET ultimo_uso = now(), ultima_ip = :ip FROM cfg_superadmins a
+                WHERE t.token_hash = :hash AND t.anulado IS NULL AND t.expira > now() AND a.id = t.superadmin_id AND a.activo RETURNING a.id, a.username, t.nombre AS token, t.expira",
+            'tokens' => "SELECT id, nombre, creado, expira, anulado, ultimo_uso, ultima_ip, expira <= now() AS vencido FROM cfg_superadmin_tokens
+                WHERE superadmin_id = :id ORDER BY anulado IS NOT NULL, id DESC",
+            'token_crear' => "INSERT INTO cfg_superadmin_tokens (superadmin_id, nombre, token_hash, expira) VALUES (:id, :nombre, :hash, now() + make_interval(days => :dias)) RETURNING expira",
+            'token_anular' => "UPDATE cfg_superadmin_tokens SET anulado = now() WHERE id = :token AND superadmin_id = :id AND anulado IS NULL RETURNING nombre",
             'anotar' => "INSERT INTO cfg_superadmin_registro (superadmin, accion, tenant, detalle, ip) VALUES (:superadmin, :accion, :tenant, CAST(:detalle AS jsonb), :ip)",
             'tenants' => "$tenants GROUP BY c.tenant_id, c.valor ORDER BY c.tenant_id",
             'tenant' => "$tenants AND c.valor = :codigo GROUP BY c.tenant_id, c.valor",

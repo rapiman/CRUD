@@ -66,9 +66,13 @@ class SuperadminPantalla {
             this.dibujar(aviso);
         } catch (error) {
             if (!this.token) return; // ya se pidió ingresar
-            this.lugar.innerHTML = `<div class="alert alert-warning m-3">${h(error.message)} <button type="button" class="btn btn-sm btn-outline-dark ms-2">Reintentar</button></div>`;
-            this.lugar.querySelector('button').onclick = () => this.abrir();
+            this.fallo(error, () => this.abrir());
         }
+    }
+
+    fallo(error, reintentar) {
+        this.lugar.innerHTML = `<div class="alert alert-warning m-3">${h(error.message)} <button type="button" class="btn btn-sm btn-outline-dark ms-2">Reintentar</button></div>`;
+        this.lugar.querySelector('button').onclick = reintentar;
     }
 
     dibujar(aviso) {
@@ -81,7 +85,7 @@ class SuperadminPantalla {
         this.lugar.innerHTML = `<header class="super-barra"><h1><i class="bi bi-buildings me-2"></i>Tenants</h1>
                 <button type="button" class="btn btn-primary btn-sm" data-nuevo><i class="bi bi-plus-lg me-1"></i>Nuevo tenant</button>
                 <div class="dropdown"><button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false"><i class="bi bi-person-circle me-1"></i>${h(yo)}</button>
-                    <ul class="dropdown-menu dropdown-menu-end"><li><button type="button" class="dropdown-item" data-clave>Cambiar contraseña</button></li><li><button type="button" class="dropdown-item" data-salir>Salir</button></li></ul></div></header>
+                    <ul class="dropdown-menu dropdown-menu-end"><li><button type="button" class="dropdown-item" data-tokens>Acceso por API</button></li><li><button type="button" class="dropdown-item" data-clave>Cambiar contraseña</button></li><li><button type="button" class="dropdown-item" data-salir>Salir</button></li></ul></div></header>
             <main class="super-lista"><div role="status">${aviso ? `<div class="alert alert-success">${aviso}</div>` : ''}</div>
                 ${tenants.map(t => `<section class="super-tenant" data-codigo="${h(t.codigo)}">
                     <div class="super-titulo"><div><h2>${h(t.nombre)} ${estado(t.activo, 'Activo', 'Inactivo')}</h2><div class="small text-muted">Código ${h(t.codigo)}, base de datos ${h(t.base)}</div></div>
@@ -96,6 +100,7 @@ class SuperadminPantalla {
             const b = e.target.closest('button');
             if (!b) return;
             if ('nuevo' in b.dataset) this.crearTenant();
+            else if ('tokens' in b.dataset) this.verTokens();
             else if ('clave' in b.dataset) this.cambiarClave();
             else if ('salir' in b.dataset) this.salir();
             else if (b.dataset.editar) this.editarTenant(tenant(b.dataset.editar));
@@ -129,8 +134,8 @@ class SuperadminPantalla {
             + this.campo('password', conClave ? 'Contraseña' : 'Contraseña nueva', '', { tipo: 'password', largo: 72, opcional: !conClave, mas: 'minlength="8"', pista: conClave ? 'Mínimo 8 caracteres.' : 'Si queda vacía, sigue la actual. Al cambiarla se cierran sus sesiones.' });
     }
 
-    /** guardar(form) hace el pedido y devuelve el aviso, en HTML. Si falla, la ventana sigue abierta con el motivo. */
-    ventana(titulo, cuerpo, boton, guardar, esperando = 'Guardando...') {
+    /** guardar(form) hace el pedido y devuelve el aviso, en HTML, que recibe despues. Si falla, la ventana sigue abierta con el motivo. */
+    ventana(titulo, cuerpo, boton, guardar, esperando = 'Guardando...', despues = aviso => this.abrir(aviso)) {
         const nodo = document.createElement('div');
         Object.assign(nodo, { className: 'modal fade', tabIndex: -1 });
         nodo.setAttribute('aria-labelledby', 'super-ventana');
@@ -154,7 +159,7 @@ class SuperadminPantalla {
                 const aviso = await guardar(form);
                 ocupado = false;
                 this.cerrarVentana();
-                await this.abrir(aviso);
+                await despues(aviso);
             } catch (x) {
                 ocupado = enviar.disabled = false;
                 enviar.textContent = boton;
@@ -320,6 +325,61 @@ class SuperadminPantalla {
             await this.llamar('guardar_admin', { tenant: t.codigo, ...v, ...(u && { id: u.id, activo: f.elements.activo.checked }) });
             return u ? 'Usuario guardado' : 'Usuario creado';
         });
+    }
+
+    // ---- Tokens de la API
+
+    async verTokens(aviso = '') {
+        let datos;
+        try {
+            datos = await this.llamar('tokens');
+        } catch (error) {
+            if (this.token) this.fallo(error, () => this.verTokens());
+            return;
+        }
+        const { tokens, dias } = datos, nuevo = this.nuevo, fecha = (f, hora) => new Date(f).toLocaleString('es-CL', { dateStyle: 'short', ...(hora && { timeStyle: 'short' }) });
+        this.nuevo = null; // el token recién creado se muestra una sola vez
+        const dato = (id, etiqueta, valor) => `<label class="form-label mt-2" for="${id}">${etiqueta}</label><div class="input-group"><input id="${id}" class="form-control font-monospace" readonly value="${h(valor)}"><button type="button" class="btn btn-outline-secondary" data-copiar="${id}">Copiar</button></div>`;
+        const fila = t => {
+            const [estado, color] = t.anulado ? ['Anulado', 'secondary'] : t.vencido ? ['Vencido', 'warning'] : ['Vigente', 'success'];
+            const detalle = [`creado el ${fecha(t.creado)}`, t.anulado ? `anulado el ${fecha(t.anulado)}` : `${t.vencido ? 'venció' : 'vence'} el ${fecha(t.expira)}`,
+                t.ultimo_uso ? `último uso ${fecha(t.ultimo_uso, true)}${t.ultima_ip ? ` desde ${t.ultima_ip}` : ''}` : 'sin uso'];
+            return `<li><div><strong>${h(t.nombre)}</strong> <span class="badge text-bg-${color}">${estado}</span><div class="small text-muted">${h(detalle.join(', '))}</div></div>
+                ${t.anulado ? '' : `<button type="button" class="btn btn-sm btn-outline-danger" data-anular="${t.id}" aria-label="Anular ${h(t.nombre)}">Anular</button>`}</li>`;
+        };
+        this.lugar.innerHTML = `<header class="super-barra"><h1><i class="bi bi-key me-2"></i>Acceso por API</h1>
+                <button type="button" class="btn btn-primary btn-sm" data-crear><i class="bi bi-plus-lg me-1"></i>Nuevo token</button><button type="button" class="btn btn-sm btn-outline-secondary" data-volver>Volver</button></header>
+            <main class="super-lista"><div role="status">${aviso ? `<div class="alert alert-success">${aviso}</div>` : ''}</div>
+                ${nuevo ? `<section class="super-tenant"><h2>${h(nuevo.nombre)}</h2><p class="mb-0">Hay que copiar el token ahora: no se vuelve a mostrar.</p>${dato('super-token', 'Token', nuevo.token)}${dato('super-url', 'Dirección de la API', new URL('api/superadmin-v1.php', location.href.split(/[?#]/)[0]).href)}
+                    <p class="small text-muted mt-2 mb-0">El token va en el encabezado Authorization: Bearer. En esa dirección está la guía con todo lo que se puede hacer.</p></section>` : ''}
+                <section class="super-tenant"><p class="text-muted">Con un token, un programa o una IA hace lo mismo que esta pantalla: crear y desactivar tenants, y administrar a sus usuarios ADMIN, también sus contraseñas. No puede crear otros tokens ni cambiar la contraseña de esta cuenta.</p>
+                    <ul>${tokens.map(fila).join('') || '<li class="text-muted">Todavía no hay tokens</li>'}</ul></section></main>`;
+        const volver = a => this.verTokens(a);
+        this.lugar.onclick = async e => {
+            const b = e.target.closest('button');
+            if (!b) return;
+            if ('volver' in b.dataset) this.abrir();
+            else if ('crear' in b.dataset) this.crearToken(dias, volver);
+            else if (b.dataset.copiar) {
+                const campo = document.getElementById(b.dataset.copiar);
+                campo.select();
+                b.textContent = await navigator.clipboard.writeText(campo.value).then(() => 'Copiado', () => 'Copiar con Ctrl+C');
+            } else if (b.dataset.anular) {
+                const t = tokens.find(x => x.id === +b.dataset.anular);
+                this.ventana(`Anular ${h(t.nombre)}`, '<p class="mb-0">Lo que usa este token deja de entrar al momento, y no se puede volver a activar.</p>', 'Anular', async () => {
+                    await this.llamar('anular_token', { id: t.id });
+                    return 'Token anulado';
+                }, 'Anulando...', volver);
+            }
+        };
+    }
+
+    crearToken(dias, volver) {
+        this.ventana('Nuevo token', this.campo('nombre', 'Nombre', '', { largo: 50, pista: 'Para reconocerlo en el registro.' })
+            + `<label class="form-label" for="super-dias">Vence en</label><select class="form-select" id="super-dias" name="dias">${dias.map(d => `<option value="${d}" ${d === 90 ? 'selected' : ''}>${d === 365 ? 'Un año' : `${d} días`}</option>`).join('')}</select>`, 'Crear', async f => {
+            this.nuevo = await this.llamar('crear_token', { nombre: f.elements.nombre.value, dias: +f.elements.dias.value });
+            return 'Token creado';
+        }, 'Creando...', volver);
     }
 
     cambiarClave() {

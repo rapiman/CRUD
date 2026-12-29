@@ -61,6 +61,13 @@ class AltaTenant {
             'origen' => ['modo' => $modo, 'base' => $o['base'], 'datos' => $o['datos'] ?? true, 'soloConsulta' => $def['soloConsulta']]];
     }
 
+    /** Crea el que pide un superadmin y lo deja en su registro. Devuelve el código. */
+    public static function pedida(PDO $db, Superadmin $super, array $d) {
+        $codigo = self::desdeFormulario($db, $d);
+        $super->anotar('crear_tenant', $codigo, ['plantilla' => $d['plantilla'] ?? '', 'origen' => array_diff_key($d['origen'] ?? [], ['tablas' => 1]), 'admin' => $d['admin']['username']]);
+        return $codigo;
+    }
+
     /** $d: codigo, nombre, nombreCorto, admin (persona y password) y origen (ver desdeBase), plantilla, o modulo y singular para partir con uno solo. Devuelve el código. */
     public static function desdeFormulario(PDO $db, array $d) {
         $codigo = strtoupper(Superadmin::texto($d, 'codigo', 'el código', 40));

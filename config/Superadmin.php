@@ -10,10 +10,12 @@ require_once __DIR__ . '/Auditoria.php';
  */
 class Superadmin {
     const NOMBRE = '/^[\p{L}\p{N}][\p{L}\p{N}._-]{2,49}$/Du';
+    const DIAS = [30, 90, 180, 365]; // plazos de un token
     const INTENTOS = 0; // tenant con que se cuentan sus intentos de ingreso; los reales parten en 1
 
     private $db;
     private $cuenta = null;
+    private $token = null; // nombre y vencimiento del token de la API con que se entró
 
     public function __construct(PDO $db) {
         $this->db = $db;
@@ -61,12 +63,26 @@ class Superadmin {
 
     /** Reconoce al superadmin de la petición. false si no hay sesión. */
     public function reconocer() {
-        $token = $this->token();
+        $token = $this->tokenDeSesion();
         $this->cuenta = $token === '' ? null : ($this->consultar('validar', ['hash' => Sesion::hash($token)])->fetch(PDO::FETCH_ASSOC) ?: null);
         return $this->cuenta !== null;
     }
 
-    private function token() {
+    /** Lo mismo con un token de la API (api/superadmin-v1.php). Una sesión no sirve ahí, ni un token en la pantalla. */
+    public function reconocerToken($autorizacion) {
+        if (!preg_match('/^Bearer +(super_[a-f0-9]{64})$/iD', trim((string)$autorizacion), $m)) return false;
+        $fila = $this->consultar('token_validar', ['hash' => Sesion::hash($m[1]), 'ip' => Sesion::ip()])->fetch(PDO::FETCH_ASSOC);
+        if (!$fila) return false;
+        $this->token = ['nombre' => $fila['token'], 'vence' => self::fecha($fila['expira'])];
+        $this->cuenta = $fila;
+        return true;
+    }
+
+    public function token() {
+        return $this->token;
+    }
+
+    private function tokenDeSesion() {
         $token = $_SERVER['HTTP_X_SUPERADMIN_TOKEN'] ?? '';
         return preg_match('/^[a-f0-9]{64}$/D', $token) ? $token : '';
     }
@@ -76,15 +92,52 @@ class Superadmin {
     }
 
     public function salir() {
-        $this->consultar('cerrar', ['hash' => Sesion::hash($this->token())]);
+        $this->consultar('cerrar', ['hash' => Sesion::hash($this->tokenDeSesion())]);
     }
 
     public function cambiarClave($actual, $nueva) {
         if (!is_string($actual) || !password_verify($actual, $this->cuenta['password_hash'])) throw new InvalidArgumentException('La contraseña actual no es correcta');
         if ($error = self::claveNoValida($nueva)) throw new InvalidArgumentException($error);
         $this->consultar('cambiar_clave', ['id' => $this->cuenta['id'], 'hash' => password_hash($nueva, PASSWORD_DEFAULT)]);
-        $this->consultar('cerrar_todas', ['id' => $this->cuenta['id'], 'excepto' => Sesion::hash($this->token())]);
+        $this->consultar('cerrar_todas', ['id' => $this->cuenta['id'], 'excepto' => Sesion::hash($this->tokenDeSesion())]);
         $this->anotar('cambiar_clave');
+    }
+
+    // ---- Tokens de su API. Se crean y anulan solo con la sesión de la pantalla
+
+    private static function fecha($f) {
+        return $f === null ? null : (new DateTimeImmutable($f))->format('c');
+    }
+
+    public function tokens() {
+        return array_map(function ($t) {
+            foreach (['creado', 'expira', 'anulado', 'ultimo_uso'] as $c) $t[$c] = self::fecha($t[$c]);
+            return ['id' => (int)$t['id'], 'vencido' => (bool)$t['vencido']] + $t;
+        }, $this->consultar('tokens', ['id' => $this->cuenta['id']])->fetchAll(PDO::FETCH_ASSOC));
+    }
+
+    /** El token se entrega solo aquí; en la base queda su SHA-256. */
+    public function crearToken(array $d) {
+        $nombre = self::texto($d, 'nombre', 'el nombre', 50);
+        if (!in_array($d['dias'] ?? null, self::DIAS, true)) throw new InvalidArgumentException('El plazo no es válido');
+        $token = 'super_' . Sesion::nuevoToken();
+        $this->db->beginTransaction();
+        try {
+            $expira = $this->consultar('token_crear', ['id' => $this->cuenta['id'], 'nombre' => $nombre, 'hash' => Sesion::hash($token), 'dias' => $d['dias']])->fetchColumn();
+        } catch (PDOException $e) {
+            $this->db->rollBack();
+            if ($e->getCode() !== '23505') throw $e;
+            throw new InvalidArgumentException('Ya hay un token con ese nombre. Primero hay que anularlo, o elegir otro');
+        }
+        $this->anotar('crear_token', null, ['nombre' => $nombre, 'dias' => $d['dias']]);
+        $this->db->commit();
+        return ['nombre' => $nombre, 'expira' => self::fecha($expira), 'token' => $token];
+    }
+
+    public function anularToken($id) {
+        $nombre = is_int($id) ? $this->consultar('token_anular', ['token' => $id, 'id' => $this->cuenta['id']])->fetchColumn() : false;
+        if ($nombre === false) throw new InvalidArgumentException('Ese token no existe, o ya estaba anulado');
+        $this->anotar('anular_token', null, ['nombre' => $nombre]);
     }
 
     // ---- Tenants
@@ -191,6 +244,7 @@ class Superadmin {
     // ---- Registro
 
     public function anotar($accion, $tenant = null, array $detalle = []) {
+        if ($this->token) $detalle['token'] = $this->token['nombre'];
         $this->consultar('anotar', ['superadmin' => $this->nombre(), 'accion' => $accion, 'tenant' => $tenant,
             'detalle' => $detalle ? json_encode($detalle, JSON_UNESCAPED_UNICODE) : null, 'ip' => Sesion::ip()]);
     }
@@ -202,7 +256,7 @@ class Superadmin {
             $tm->initializeTenant($codigo);
             if (Auditoria::definicion($this->db, $tm->getTenantId()) === null) return;
             $datos = $tm->getDataConnection();
-            $datos->prepare(SQLQueries::auditoria()['contexto'])->execute([json_encode(['usuario' => $this->nombre(), 'rol' => 'SUPERADMIN', 'origen' => 'pantalla', 'ip' => Sesion::ip()], JSON_UNESCAPED_UNICODE)]);
+            $datos->prepare(SQLQueries::auditoria()['contexto'])->execute([json_encode(['usuario' => $this->nombre(), 'rol' => 'SUPERADMIN', 'origen' => $this->token ? 'API' : 'pantalla', 'ip' => Sesion::ip()], JSON_UNESCAPED_UNICODE)]);
             Auditoria::anotar($datos, $evento);
         } catch (Throwable $e) {
             error_log('Auditoría del superadmin: ' . $e->getMessage());

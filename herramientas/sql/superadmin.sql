@@ -18,6 +18,20 @@ CREATE TABLE IF NOT EXISTS public.cfg_superadmin_sesiones (
     ip varchar(64)
 );
 
+-- Tokens de su API (api/superadmin-v1.php). Del token se guarda solo su SHA-256.
+CREATE TABLE IF NOT EXISTS public.cfg_superadmin_tokens (
+    id serial PRIMARY KEY,
+    superadmin_id integer NOT NULL REFERENCES public.cfg_superadmins (id) ON DELETE CASCADE,
+    nombre varchar(50) NOT NULL,
+    token_hash character(64) NOT NULL UNIQUE,
+    creado timestamptz NOT NULL DEFAULT now(),
+    expira timestamptz NOT NULL,
+    anulado timestamptz,
+    ultimo_uso timestamptz,
+    ultima_ip varchar(64)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_cfg_superadmin_tokens_nombre ON public.cfg_superadmin_tokens (superadmin_id, lower(nombre)) WHERE anulado IS NULL;
+
 -- Lo que hizo cada superadmin. Lo de un tenant con auditoría se anota además en la suya.
 CREATE TABLE IF NOT EXISTS public.cfg_superadmin_registro (
     id bigserial PRIMARY KEY,
