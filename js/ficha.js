@@ -360,7 +360,7 @@ class Ficha {
             Object.assign(f, { id: r.data[0].id, lista: { ...f.lista, indice, total: r.total } });
             this.mostrar();
         } catch (error) {
-            mostrarNotificacion('No se pudo abrir el registro: ' + error.message, 'error');
+            mostrarNotificacion('No se pudo abrir el registro: ' + panelInicio.escapar(error.message), 'error');
         }
     }
 
@@ -406,7 +406,7 @@ class Ficha {
         } catch (error) {
             console.error('Ficha:', error);
             if (pedido !== this.pedido) return;
-            mostrarNotificacion('No se pudo abrir el registro: ' + error.message, 'error');
+            mostrarNotificacion('No se pudo abrir el registro: ' + panelInicio.escapar(error.message), 'error');
             this.volver();
         }
     }

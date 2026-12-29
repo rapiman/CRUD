@@ -183,7 +183,7 @@ class Roles {
             await this.abrir(id);
         } catch (error) {
             boton.disabled = false;
-            mostrarNotificacion(error.message, 'error');
+            mostrarNotificacion(panelInicio.escapar(error.message), 'error');
         }
     }
 
@@ -195,7 +195,7 @@ class Roles {
             mostrarNotificacion('Rol eliminado', 'success');
             await this.abrir();
         } catch (error) {
-            mostrarNotificacion(error.message, 'error');
+            mostrarNotificacion(panelInicio.escapar(error.message), 'error');
         }
     }
 }

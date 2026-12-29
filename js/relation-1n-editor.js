@@ -343,7 +343,7 @@ class RelationOneToMany {
                 const min = campo.validations?.min ?? campo.min ?? '';
                 const max = campo.validations?.max ?? campo.max ?? '';
                 html += `<input type="number" class="form-control form-control-sm" 
-                         name="${campo.name}" value="${valor}" step="${campo.validations?.step ?? 'any'}"
+                         name="${campo.name}" value="${esc(valor)}" step="${campo.validations?.step ?? 'any'}"
                          placeholder="${placeholder}" ${required}
                          ${min !== '' ? `min="${min}"` : ''} ${max !== '' ? `max="${max}"` : ''}>`;
                 break;
@@ -351,7 +351,7 @@ class RelationOneToMany {
             case 'date':
             case 'time':
                 html += `<input type="${campo.type}" class="form-control form-control-sm" 
-                         name="${campo.name}" value="${valor || ''}" ${required}>`;
+                         name="${campo.name}" value="${esc(valor)}" ${required}>`;
                 break;
                 
             case 'textarea':
@@ -390,7 +390,7 @@ class RelationOneToMany {
                 
             // cfg: Campos hidden no deberían llegar aquí, pero por si acaso
             case 'hidden':
-                html = `<input type="hidden" name="${campo.name}" value="${valor}">`;
+                html = `<input type="hidden" name="${campo.name}" value="${esc(valor)}">`;
                 break;
         }
         
@@ -680,12 +680,12 @@ class RelationOneToMany {
                         mostrarNotificacion('Registro actualizado', 'success');
                     } else {
                         console.error(`❌ [1:N] Error al actualizar:`, resultado);
-                        mostrarNotificacion(resultado?.message || 'Error al actualizar registro', 'error');
+                        mostrarNotificacion(panelInicio.escapar(resultado?.message) || 'Error al actualizar registro', 'error');
                         return;
                     }
                 } catch (error) {
                     console.error(`❌ [1:N] Error al actualizar:`, error);
-                    mostrarNotificacion('Error al actualizar registro: ' + error.message, 'error');
+                    mostrarNotificacion('Error al actualizar registro: ' + panelInicio.escapar(error.message), 'error');
                     return;
                 }
             } else {
@@ -721,12 +721,12 @@ class RelationOneToMany {
                         mostrarNotificacion('Registro agregado', 'success');
                     } else {
                         console.error(`❌ [1:N] Error al crear:`, resultado);
-                        mostrarNotificacion(resultado?.message || 'Error al crear registro', 'error');
+                        mostrarNotificacion(panelInicio.escapar(resultado?.message) || 'Error al crear registro', 'error');
                         return;
                     }
                 } catch (error) {
                     console.error(`❌ [1:N] Error al crear:`, error);
-                    mostrarNotificacion('Error al crear registro: ' + error.message, 'error');
+                    mostrarNotificacion('Error al crear registro: ' + panelInicio.escapar(error.message), 'error');
                     return;
                 }
             } else {
@@ -815,11 +815,11 @@ class RelationOneToMany {
                         mostrarNotificacion('Registro eliminado', 'success');
                     } else {
                         console.error(`❌ [1:N] Error al eliminar:`, resultado);
-                        mostrarNotificacion(resultado?.message || 'Error al eliminar registro', 'error');
+                        mostrarNotificacion(panelInicio.escapar(resultado?.message) || 'Error al eliminar registro', 'error');
                     }
                 } catch (error) {
                     console.error(`❌ [1:N] Error al eliminar:`, error);
-                    mostrarNotificacion('Error al eliminar registro: ' + error.message, 'error');
+                    mostrarNotificacion('Error al eliminar registro: ' + panelInicio.escapar(error.message), 'error');
                 }
             } else {
                 // Item nuevo (sin ID), solo eliminar del array local

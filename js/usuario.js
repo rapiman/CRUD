@@ -14,8 +14,8 @@ function abrirPerfil() {
     }
     
     const badgeRol = usuario.es_super_admin 
-        ? '<span class="badge bg-danger fs-6">⭐ ' + usuario.rol_nombre + '</span>'
-        : '<span class="badge bg-primary fs-6">' + usuario.rol_nombre + '</span>';
+        ? '<span class="badge bg-danger fs-6">⭐ ' + panelInicio.escapar(usuario.rol_nombre) + '</span>'
+        : '<span class="badge bg-primary fs-6">' + panelInicio.escapar(usuario.rol_nombre) + '</span>';
     
     const contenido = document.getElementById('contenido-modulo');
     if (!contenido) return;
@@ -38,19 +38,19 @@ function abrirPerfil() {
                                         <label class="form-label fw-bold">
                                             <i class="bi bi-person-badge me-2"></i>Usuario
                                         </label>
-                                        <p class="form-control-plaintext">${usuario.username}</p>
+                                        <p class="form-control-plaintext">${panelInicio.escapar(usuario.username)}</p>
                                     </div>
                                     <div class="mb-3">
                                         <label class="form-label fw-bold">
                                             <i class="bi bi-person me-2"></i>Nombre Completo
                                         </label>
-                                        <p class="form-control-plaintext">${usuario.nombre} ${usuario.apellido}</p>
+                                        <p class="form-control-plaintext">${panelInicio.escapar(`${usuario.nombre} ${usuario.apellido}`)}</p>
                                     </div>
                                     <div class="mb-3">
                                         <label class="form-label fw-bold">
                                             <i class="bi bi-envelope me-2"></i>Email
                                         </label>
-                                        <p class="form-control-plaintext">${usuario.email || 'No especificado'}</p>
+                                        <p class="form-control-plaintext">${panelInicio.escapar(usuario.email || 'No especificado')}</p>
                                     </div>
                                 </div>
                                 <div class="col-md-6">
@@ -72,7 +72,7 @@ function abrirPerfil() {
                                         <label class="form-label fw-bold">
                                             <i class="bi bi-telephone me-2"></i>Teléfono
                                         </label>
-                                        <p class="form-control-plaintext">${usuario.telefono || 'No especificado'}</p>
+                                        <p class="form-control-plaintext">${panelInicio.escapar(usuario.telefono || 'No especificado')}</p>
                                     </div>
                                     <div class="mb-3">
                                         <label class="form-label fw-bold">
@@ -574,7 +574,7 @@ function crearModalPermisosDetalle(usuario) {
                             <div class="card-body">
                                 <h6 class="card-title mb-3">
                                     <i class="${iconoModulo} me-2"></i>
-                                    ${nombreModulo}
+                                    ${panelInicio.escapar(nombreModulo)}
                                 </h6>
                                 <div class="d-flex flex-wrap gap-1">
                                     ${acciones.sort().map(accion => {
@@ -612,12 +612,12 @@ function crearModalPermisosDetalle(usuario) {
                         <div class="mb-3">
                             <h6>
                                 <i class="bi bi-person-badge me-2"></i>
-                                Usuario: <span class="text-primary">${usuario.nombre} ${usuario.apellido}</span>
+                                Usuario: <span class="text-primary">${panelInicio.escapar(`${usuario.nombre} ${usuario.apellido}`)}</span>
                             </h6>
                             <h6>
                                 <i class="bi bi-shield-check me-2"></i>
                                 Rol: <span class="badge ${usuario.es_super_admin ? 'bg-danger' : 'bg-primary'}">
-                                    ${usuario.rol_nombre}
+                                    ${panelInicio.escapar(usuario.rol_nombre)}
                                 </span>
                             </h6>
                         </div>

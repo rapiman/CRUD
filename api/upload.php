@@ -81,7 +81,7 @@ class UploadAPI {
         }
         
         // Generar nombre único
-        $filename = uniqid('prod_' . $fieldName . '_') . '.' . $extension;
+        $filename = 'prod_' . $fieldName . '_' . bin2hex(random_bytes(16)) . '.' . $extension;
         $filepath = $this->uploadDir . $filename;
         
         // Mover archivo

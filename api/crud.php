@@ -265,7 +265,8 @@ class ApiRouter {
         
         // VALIDAR PERMISOS (excepto OPTIONS)
         // Importar valida los suyos en handleImportar: el archivo puede crear, actualizar o ambas cosas
-        if ($this->method !== 'OPTIONS' && !isset($_GET['importar'])) {
+        $importa = isset($_GET['importar']) && ($this->method === 'POST' || ($this->method === 'GET' && $_GET['importar'] === 'plantilla'));
+        if ($this->method !== 'OPTIONS' && !$importa) {
             verificarPermisoAccion($this->method, $this->module, $this->configDb, $this->tenant_id);
         }
         
@@ -407,7 +408,7 @@ class ApiRouter {
             }
 
             $page = isset($_GET['page']) ? (int)$_GET['page'] : 1;
-            $limit = isset($_GET['limit']) ? (int)$_GET['limit'] : 10;
+            $limit = max(1, (int)($_GET['limit'] ?? 10));
             $offset = isset($_GET['offset']) ? (int)$_GET['offset'] : 0;
             $search = isset($_GET['search']) ? trim($_GET['search']) : '';
             $sort = isset($_GET['sort']) ? $_GET['sort'] : 'id';

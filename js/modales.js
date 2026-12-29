@@ -137,7 +137,7 @@ class ModalManager {
             
         } catch (error) {
             console.error('❌ Error abriendo modal crear:', error);
-            mostrarNotificacion('Error al abrir formulario: ' + error.message, 'error');
+            mostrarNotificacion('Error al abrir formulario: ' + panelInicio.escapar(error.message), 'error');
         }
     }
 
@@ -215,7 +215,7 @@ class ModalManager {
 			
 		} catch (error) {
 			console.error('❌ Error al cargar datos para edición:', error);
-			mostrarNotificacion('Error al cargar datos del registro: ' + error.message, 'error');
+			mostrarNotificacion('Error al cargar datos del registro: ' + panelInicio.escapar(error.message), 'error');
 		}
 	}
 	
@@ -282,7 +282,7 @@ class ModalManager {
 			
 		} catch (error) {
 			console.error('❌ Error al cargar detalles:', error);
-			mostrarNotificacion('Error al cargar detalles: ' + error.message, 'error');
+			mostrarNotificacion('Error al cargar detalles: ' + panelInicio.escapar(error.message), 'error');
 		}
 	}
 
@@ -367,7 +367,7 @@ class ModalManager {
 							<img src="${imagen}" 
 								 class="img-thumbnail d-block" 
 								 style="max-width: 100%; max-height: 300px; object-fit: contain; cursor: pointer;"
-								 onclick="verImagenCompleta('${imagen}')"
+								 onclick="verImagenCompleta(this.getAttribute('src'))"
 								 title="Click para ver en grande">
 						</div>
 					`;
@@ -465,7 +465,7 @@ class ModalManager {
                 text: item[config.mostrar || config.campoNombre || 'nombre']
             }));
         } catch (error) {
-            mostrarNotificacion(`No se pudieron cargar las opciones de "${campo.label}": ${error.message}`, 'warning');
+            mostrarNotificacion(`No se pudieron cargar las opciones de "${campo.label}": ${panelInicio.escapar(error.message)}`, 'warning');
             return [];
         }
     }
@@ -1109,7 +1109,7 @@ async function eliminar(modulo, id) {
         window.tableManager.refrescarTablaActual();
     } catch (error) {
         console.error('❌ Error eliminando registro:', error);
-        mostrarNotificacion('Error al eliminar el registro: ' + error.message, 'error');
+        mostrarNotificacion('Error al eliminar el registro: ' + panelInicio.escapar(error.message), 'error');
     }
 }
 

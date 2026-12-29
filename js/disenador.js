@@ -350,7 +350,7 @@ class Disenador {
         const formatos = window.tableManager.aplicarFormateadores(columnas.map(field => ({ field })), this.modulo);
         return this.filas.map((fila, i) => `<tr>${formatos.map(c => {
             const v = fila[c.field];
-            return `<td>${v === null || v === undefined ? '-' : c.formatter ? c.formatter(v, fila, i) : panelInicio.escapar(v)}</td>`;
+            return `<td>${v === null || v === undefined ? '-' : c.formatter ? c.formatter(typeof v === 'string' ? panelInicio.escapar(v) : v, fila, i) : panelInicio.escapar(v)}</td>`;
         }).join('')}</tr>`).join('') || `<tr><td colspan="${columnas.length || 1}" class="text-muted">Todavía no hay registros para mostrar de ejemplo</td></tr>`;
     }
 

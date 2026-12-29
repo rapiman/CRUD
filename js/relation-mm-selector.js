@@ -242,7 +242,7 @@ class RelationMMSelector {
         
         if (showNotification) {
             mostrarNotificacion(
-                `Se agregó ${item[this.config.campoNombre]}`, 
+                `Se agregó ${panelInicio.escapar(item[this.config.campoNombre])}`, 
                 'success'
             );
         }
@@ -261,7 +261,7 @@ class RelationMMSelector {
         
         if (item && showNotification) {
             mostrarNotificacion(
-                `Se quitó ${item[this.config.campoNombre]}`, 
+                `Se quitó ${panelInicio.escapar(item[this.config.campoNombre])}`, 
                 'info'
             );
         }

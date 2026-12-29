@@ -1239,7 +1239,7 @@ async function exportarExcel(modulo, boton) {
         setTimeout(() => URL.revokeObjectURL(enlace.href), 60000);
     } catch (error) {
         console.error('Error al exportar:', error);
-        mostrarNotificacion(error.message, 'error');
+        mostrarNotificacion(panelInicio.escapar(error.message), 'error');
     } finally {
         boton.disabled = false;
     }
@@ -1416,7 +1416,7 @@ async function anular(modulo, id) {
         mostrarNotificacion(`${modulo} #${id} anulado correctamente`, 'success');
         window.tableManager.refrescarTablaActual();
     } catch (error) {
-        mostrarNotificacion(`Error al anular: ${error.message}`, 'error');
+        mostrarNotificacion(`Error al anular: ${panelInicio.escapar(error.message)}`, 'error');
     }
 }
 
@@ -1427,7 +1427,7 @@ async function cerrarTurno(modulo, id) {
         mostrarNotificacion(`Turno #${id} cerrado correctamente`, 'success');
         window.tableManager.refrescarTablaActual();
     } catch (error) {
-        mostrarNotificacion(`Error al cerrar turno: ${error.message}`, 'error');
+        mostrarNotificacion(`Error al cerrar turno: ${panelInicio.escapar(error.message)}`, 'error');
     }
 }
 
@@ -1452,7 +1452,7 @@ window.formatearCeldaImagen = function(value, row, index, field) {
     return `<img src="${value}" 
                  class="img-thumbnail" 
                  style="max-width: 50px; max-height: 50px; object-fit: cover; cursor: pointer;"
-                 onclick="verImagenCompleta('${value}')"
+                 onclick="verImagenCompleta(this.getAttribute('src'))"
                  title="Click para ver en grande">`;
 };
 
@@ -1469,7 +1469,7 @@ window.verImagenCompleta = function(url) {
                         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                     </div>
                     <div class="modal-body text-center">
-                        <img src="${url}" class="img-fluid" style="max-height: 70vh;">
+                        <img src="${window.generadorHTML.escaparHTML(url)}" class="img-fluid" style="max-height: 70vh;">
                     </div>
                 </div>
             </div>

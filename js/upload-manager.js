@@ -76,7 +76,7 @@ class UploadManager {
 
 		} catch (error) {
 			console.error('❌ Error en handleFileUpload:', error); // ← AGREGAR
-			mostrarNotificacion('Error al subir archivo: ' + error.message, 'error');
+			mostrarNotificacion('Error al subir archivo: ' + panelInicio.escapar(error.message), 'error');
 			input.value = ''; // Limpiar input
 			this.limpiarPreview(campo.name);
 			throw error;

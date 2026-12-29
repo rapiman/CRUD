@@ -84,7 +84,7 @@ class Importar {
             enlace.remove();
             setTimeout(() => URL.revokeObjectURL(enlace.href), 60000);
         } catch (error) {
-            mostrarNotificacion(error.message, 'error');
+            mostrarNotificacion(panelInicio.escapar(error.message), 'error');
         } finally {
             boton.disabled = false;
         }

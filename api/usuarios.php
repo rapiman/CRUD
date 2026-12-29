@@ -159,7 +159,7 @@ class UsuariosAPI {
         }
         $limpio = ['tenant_id' => $this->tenant_id, 'rol_id' => (int)$rol['id']];
         foreach (['username', 'nombre', 'apellido', 'email', 'telefono'] as $campo) {
-            $limpio[$campo] = isset($data[$campo]) ? trim($data[$campo]) : null;
+            $limpio[$campo] = is_scalar($data[$campo] ?? null) ? trim((string)$data[$campo]) : null;
         }
         foreach (['username', 'nombre', 'apellido'] as $campo) {
             if ($limpio[$campo] === null || $limpio[$campo] === '') {
@@ -225,7 +225,7 @@ class UsuariosAPI {
                 default:
                     $this->sendResponse(405, 'Método no permitido');
             }
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             error_log("Error en UsuariosAPI: " . $e->getMessage());
             $this->sendResponse(500, 'Error: ' . Errores::mensaje($e));
         }
@@ -264,7 +264,7 @@ class UsuariosAPI {
 
             // cfg: Paginación y filtrado (igual que router.php)
             $page = isset($_GET['page']) ? (int)$_GET['page'] : 1;
-            $limit = isset($_GET['limit']) ? (int)$_GET['limit'] : 10;
+            $limit = max(1, (int)($_GET['limit'] ?? 10));
             $offset = isset($_GET['offset']) ? (int)$_GET['offset'] : 0;
             $search = isset($_GET['search']) ? trim($_GET['search']) : '';
             $sort = isset($_GET['sort']) ? $_GET['sort'] : 'id';
@@ -393,6 +393,10 @@ class UsuariosAPI {
                 $this->sendResponse(400, 'La contraseña es requerida');
                 return;
             }
+            if (!is_string($data['password']) || mb_strlen($data['password']) < 8 || strlen($data['password']) > 72) {
+                $this->sendResponse(400, 'La contraseña debe tener entre 8 y 72 caracteres');
+                return;
+            }
             $limpio = $this->datosUsuario($data);
             if (!$limpio) return;
             $limpio['password_hash'] = password_hash($data['password'], PASSWORD_DEFAULT);
@@ -457,6 +461,7 @@ class UsuariosAPI {
             $result = $stmt->fetchColumn();
             
             if ($result) {
+                if (!$limpio['activo']) Sesion::cerrarOtras($this->configDb, $this->id, $this->tenant_id); // si se reactiva, entra de nuevo
                 $this->auditar('modificar', $this->id, $antes);
                 $this->sendResponse(200, 'Usuario actualizado exitosamente');
             } else {
@@ -481,7 +486,7 @@ class UsuariosAPI {
             $antes = $this->buscarUsuario($usuario['id']);
             $limpio = ['id' => $usuario['id'], 'tenant_id' => $this->tenant_id, 'username' => $antes['username']];
             foreach (['nombre', 'apellido', 'email', 'telefono'] as $campo) {
-                $limpio[$campo] = $data[$campo] ?? null;
+                $limpio[$campo] = is_scalar($data[$campo] ?? null) ? (string)$data[$campo] : null;
             }
             
             $queries = SQLQueries::perfil_usuario();
@@ -525,6 +530,7 @@ class UsuariosAPI {
             $stmt->execute(['id' => $this->id, 'tenant_id' => $this->tenant_id]);
             
             if ($stmt->fetchColumn()) {
+                Sesion::cerrarOtras($this->configDb, $this->id, $this->tenant_id);
                 $this->auditar('eliminar', $this->id, $antes);
                 $this->sendResponse(200, 'Usuario eliminado exitosamente');
             } else {
@@ -577,7 +583,7 @@ try {
     $api = new UsuariosAPI($tenantManager);
     $api->handleRequest();
     
-} catch (Exception $e) {
+} catch (Throwable $e) {
     http_response_code(500);
     echo json_encode([
         'success' => false,

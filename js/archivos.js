@@ -104,7 +104,7 @@ class ArchivosRegistro {
             setTimeout(() => URL.revokeObjectURL(url), 60000);
         } catch (error) {
             ventana?.close();
-            mostrarNotificacion(`No se pudo abrir ${panelInicio.escapar(archivo.nombre)}: ${error.message}`, 'error');
+            mostrarNotificacion(`No se pudo abrir ${panelInicio.escapar(archivo.nombre)}: ${panelInicio.escapar(error.message)}`, 'error');
         }
     }
 
@@ -114,7 +114,7 @@ class ArchivosRegistro {
             await this.pedir(vista, { method: 'DELETE' }, archivo.id);
             mostrarNotificacion('Archivo eliminado', 'success');
         } catch (error) {
-            mostrarNotificacion('No se pudo eliminar: ' + error.message, 'error');
+            mostrarNotificacion('No se pudo eliminar: ' + panelInicio.escapar(error.message), 'error');
         }
         await this.cargar(vista);
     }

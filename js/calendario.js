@@ -134,7 +134,7 @@ class Calendario {
             module: modulo, campoFecha: def.fecha, desde: start.toISOString().slice(0, 10), hasta: end.toISOString().slice(0, 10),
             sort: def.fecha, order: 'ASC', limit: CALENDARIO_MAXIMO, ...filtros.parametro(modulo)
         }).catch(error => {
-            mostrarNotificacion('No se pudieron cargar los registros: ' + error.message, 'error');
+            mostrarNotificacion('No se pudieron cargar los registros: ' + panelInicio.escapar(error.message), 'error');
             throw error;
         });
         const { data, total } = respuesta;
@@ -210,7 +210,7 @@ class Calendario {
             this.refrescar();
         } catch (error) {
             revert();
-            mostrarNotificacion('No se pudo cambiar la fecha: ' + error.message, 'error');
+            mostrarNotificacion('No se pudo cambiar la fecha: ' + panelInicio.escapar(error.message), 'error');
         }
     }
 

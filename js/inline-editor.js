@@ -59,7 +59,7 @@ class InlineEditor {
             
         } catch (error) {
             console.error('❌ ERROR cargando configuración inline:', error);
-            mostrarNotificacion('Error: ' + error.message, 'error');
+            mostrarNotificacion('Error: ' + panelInicio.escapar(error.message), 'error');
             throw error;
         }
     }
@@ -201,7 +201,7 @@ class InlineEditor {
                 
             } catch (error) {
                 console.error('❌ Error actualizando:', error);
-                mostrarNotificacion(`Error: ${error.message}`, 'error');
+                mostrarNotificacion(`Error: ${panelInicio.escapar(error.message)}`, 'error');
                 $cell.html(contenidoOriginal);
                 this.editingCell = null;
             }

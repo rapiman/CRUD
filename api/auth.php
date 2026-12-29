@@ -1,4 +1,5 @@
 <?php
+ini_set('display_errors', '0');
 header('Content-Type: application/json; charset=utf-8');
 header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Methods: POST, OPTIONS');
@@ -87,7 +88,7 @@ class AuthAPI {
     }
 
     private function login($data) {
-        if (!isset($data['username']) || !isset($data['password'])) {
+        if (!is_string($data['username'] ?? null) || !is_string($data['password'] ?? null)) {
             $this->sendResponse(400, 'Usuario y contraseña requeridos');
             return;
         }
@@ -116,6 +117,7 @@ class AuthAPI {
             $usuario = $stmt->fetch(PDO::FETCH_ASSOC);
 
             if (!$usuario) {
+                password_hash('nadie', PASSWORD_DEFAULT); // demora lo mismo que con un usuario que existe
                 $this->sendResponse(401, 'Usuario o contraseña incorrectos');
                 return;
             }
@@ -289,6 +291,9 @@ class AuthAPI {
             ]);
             $destino = $stmt->fetch(PDO::FETCH_ASSOC);
 
+            // Se responde antes de enviar el correo, para que la demora tampoco diga si el usuario existe
+            $this->responderYSeguir(200, $respuestaNeutra);
+
             if ($destino) {
                 $enlace = Correo::urlApp() . '?tenant=' . rawurlencode($this->tenantCode)
                     . '#restablecer=' . $token;
@@ -303,8 +308,6 @@ class AuthAPI {
                     error_log("Recuperación de contraseña: no se envió el correo a usuario {$destino['usuario_id']}: $error");
                 }
             }
-
-            $this->sendResponse(200, $respuestaNeutra);
 
         } catch (PDOException $e) {
             error_log("Error en solicitar_recuperacion: " . $e->getMessage());
@@ -382,6 +385,18 @@ class AuthAPI {
         return '';
     }
 
+    /** Entrega la respuesta completa y deja que el programa continúe. */
+    private function responderYSeguir($code, $message) {
+        ignore_user_abort(true);
+        if (function_exists('apache_setenv')) apache_setenv('no-gzip', '1'); // comprimida no llegaría hasta el final
+        ob_start();
+        $this->sendResponse($code, $message);
+        header('Connection: close');
+        header('Content-Length: ' . ob_get_length());
+        while (ob_get_level() > 0) ob_end_flush();
+        flush();
+    }
+
     private function sendResponse($code, $message, $data = []) {
         http_response_code($code);
         
@@ -412,7 +427,7 @@ try {
     $auth = new AuthAPI($tenant_code);
     $auth->handleRequest();
     
-} catch (Exception $e) {
+} catch (Throwable $e) {
     error_log("Error fatal en auth.php: " . $e->getMessage());
     http_response_code(500);
     echo json_encode([

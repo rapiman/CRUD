@@ -405,7 +405,7 @@ class Filtros {
             await this.recargar(modulo, soloInicial ? undefined : id);
         } catch (error) {
             if (this.modal.classList.contains('show')) this.avisar(error.message);
-            else mostrarNotificacion(error.message, 'error');
+            else mostrarNotificacion(panelInicio.escapar(error.message), 'error');
         } finally {
             boton.disabled = false;
         }
@@ -421,7 +421,7 @@ class Filtros {
             mostrarNotificacion('Filtro eliminado', 'success');
             await this.recargar(modulo, this.estados[modulo].activo === id ? null : undefined);
         } catch (error) {
-            mostrarNotificacion(error.message, 'error');
+            mostrarNotificacion(panelInicio.escapar(error.message), 'error');
         }
     }
 

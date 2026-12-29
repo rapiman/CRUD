@@ -107,7 +107,7 @@ class Auditoria {
         } catch (error) {
             console.error('Auditoría:', error);
             if (pedido !== estado.pedido) return;
-            if (seguir) mostrarNotificacion('No se pudieron cargar los anteriores: ' + error.message, 'error');
+            if (seguir) mostrarNotificacion('No se pudieron cargar los anteriores: ' + panelInicio.escapar(error.message), 'error');
             else lista.innerHTML = `<div class="alert alert-warning mb-0">${panelInicio.escapar(error.message)}
                 <button type="button" class="btn btn-sm btn-outline-dark ms-2" data-reintentar>Reintentar</button></div>`;
         } finally {

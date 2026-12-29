@@ -308,8 +308,8 @@ class GeneradorHTML {
 					   role="button" data-bs-toggle="dropdown" aria-expanded="false">
 						<i class="${usuario.avatar || 'bi bi-person-circle'} me-2 fs-5"></i>
 						<div class="d-flex flex-column align-items-start">
-							<span class="fw-semibold nombre-usuario">${usuario.nombre}</span>
-							<small class="text-muted" style="font-size: 0.75rem; line-height: 1;">${rolTexto}</small>
+							<span class="fw-semibold nombre-usuario">${this.escaparHTML(usuario.nombre)}</span>
+							<small class="text-muted" style="font-size: 0.75rem; line-height: 1;">${this.escaparHTML(rolTexto)}</small>
 						</div>
 					</a>
 					<ul class="dropdown-menu dropdown-menu-end">
@@ -337,8 +337,8 @@ class GeneradorHTML {
 						<div class="d-flex align-items-center mb-3">
 							<i class="${usuario.avatar || 'bi bi-person-circle'} me-2 fs-3"></i>
 							<div class="d-flex flex-column">
-								<strong class="nombre-usuario">${usuario.nombre}</strong>
-								<small class="text-muted">${rolTexto}</small>
+								<strong class="nombre-usuario">${this.escaparHTML(usuario.nombre)}</strong>
+								<small class="text-muted">${this.escaparHTML(rolTexto)}</small>
 							</div>
 						</div>
 						${menuUsuario.map(item => {

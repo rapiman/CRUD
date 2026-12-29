@@ -52,7 +52,8 @@ class Superadmin {
         $stmt->execute($intento);
         if ($espera = (int)$stmt->fetchColumn()) return $espera;
         $cuenta = $this->consultar('por_nombre', ['username' => $nombre])->fetch(PDO::FETCH_ASSOC);
-        if (!$cuenta || !$cuenta['activo'] || !password_verify($clave, $cuenta['password_hash'])) return null;
+        $correcta = $cuenta ? password_verify($clave, $cuenta['password_hash']) : !password_hash('nadie', PASSWORD_DEFAULT); // demora lo mismo si la cuenta no existe
+        if (!$cuenta || !$cuenta['activo'] || !$correcta) return null;
         $this->db->prepare(SQLQueries::auth()['intento_correcto'])->execute($intento);
         $token = Sesion::nuevoToken();
         $this->consultar('abrir', ['hash' => Sesion::hash($token), 'id' => $cuenta['id'], 'ip' => Sesion::ip()]);
