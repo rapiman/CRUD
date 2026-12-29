@@ -40,8 +40,7 @@ class Superadmin {
         $hash = password_hash($clave, PASSWORD_DEFAULT);
         $id = $this->consultar('por_nombre', ['username' => $nombre])->fetch(PDO::FETCH_ASSOC)['id'] ?? null;
         if (!$id) return (bool)$this->consultar('crear', ['username' => $nombre, 'hash' => $hash]);
-        $this->consultar('cambiar_clave', ['id' => $id, 'hash' => $hash]);
-        $this->consultar('cerrar_todas', ['id' => $id, 'excepto' => '']);
+        $this->ponerClave($id, $hash, '');
         return false;
     }
 
@@ -99,9 +98,17 @@ class Superadmin {
     public function cambiarClave($actual, $nueva) {
         if (!is_string($actual) || !password_verify($actual, $this->cuenta['password_hash'])) throw new InvalidArgumentException('La contraseña actual no es correcta');
         if ($error = self::claveNoValida($nueva)) throw new InvalidArgumentException($error);
-        $this->consultar('cambiar_clave', ['id' => $this->cuenta['id'], 'hash' => password_hash($nueva, PASSWORD_DEFAULT)]);
-        $this->consultar('cerrar_todas', ['id' => $this->cuenta['id'], 'excepto' => Sesion::hash($this->tokenDeSesion())]);
+        $this->ponerClave($this->cuenta['id'], password_hash($nueva, PASSWORD_DEFAULT), Sesion::hash($this->tokenDeSesion()));
         $this->anotar('cambiar_clave');
+    }
+
+    /** Quien hubiera entrado con la anterior queda fuera: se cierran sus otras sesiones y se anulan sus tokens de la API. */
+    private function ponerClave($id, $hash, $sesion) {
+        $this->db->beginTransaction();
+        $this->consultar('cambiar_clave', ['id' => $id, 'hash' => $hash]);
+        $this->consultar('cerrar_todas', ['id' => $id, 'excepto' => $sesion]);
+        $this->consultar('tokens_anular', ['id' => $id]);
+        $this->db->commit();
     }
 
     // ---- Tokens de su API. Se crean y anulan solo con la sesión de la pantalla

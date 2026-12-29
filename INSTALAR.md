@@ -14,7 +14,15 @@ Hace falta un servidor web con PHP 8.1 o superior (extensiones `pgsql` y `mbstri
    psql -v ON_ERROR_STOP=1 -1 -d configuraciones_db -f herramientas/sql/superadmin.sql
    ```
 
-2. Copiar `config/db.local.php.example` como `config/db.local.php` y completar servidor, usuario y clave de PostgreSQL. El usuario debe poder crear bases. Para enviar correos, hacer lo mismo con `config/mail.local.php.example`.
+   Lo hace un superusuario de PostgreSQL, igual que el paso siguiente, que crea el usuario con que trabaja el sistema, `crud`, sin privilegios de administrador. La contraseña se pide por teclado.
+
+   ```
+   psql -v ON_ERROR_STOP=1 -1 -v usuario=crud -d configuraciones_db -f herramientas/sql/usuario_base.sql
+   psql -v ON_ERROR_STOP=1 -1 -v usuario=crud -v modo=usar -d configuraciones_db -f herramientas/sql/permitir_base.sql
+   psql -d configuraciones_db -c '\password crud'
+   ```
+
+2. Copiar `config/db.local.php.example` como `config/db.local.php` y completar el servidor y la clave del usuario `crud`. Para enviar correos, hacer lo mismo con `config/mail.local.php.example`.
 
 3. Crear el primer tenant. Esto crea su base, sus tablas, los roles y el primer usuario, con rol ADMIN. La clave se pide por teclado.
 
@@ -33,6 +41,8 @@ Hace falta un servidor web con PHP 8.1 o superior (extensiones `pgsql` y `mbstri
 
 Opcional:
 
+- Tenants desde una base que ya existe en el servidor: el sistema solo entra a las que se le permiten. Un superusuario carga `herramientas/sql/permitir_base.sql` en esa base, con `-v modo=copiar` para crear el tenant con una copia, o `-v modo=usar` para usarla directamente. Los respaldos que se suben desde la pantalla no lo necesitan.
+- Actualizar una instalación que usaba otro usuario: cargar `usuario_base.sql` en `configuraciones_db`, y `permitir_base.sql` con `modo=usar` en ella y en la base de cada tenant. Después, cambiar el usuario y la clave en `config/db.local.php` y en `cfg_sistema` (`tenant.data_db_user` y `tenant.data_db_password`).
 - Datos inventados para ver el panel con contenido: `psql -v ON_ERROR_STOP=1 -1 -d veterinaria -f herramientas/ejemplos/veterinaria_datos.sql`
 - Archivos adjuntos: crear `/var/lib/crud-archivos`, del usuario del servidor web y con permisos 750.
 - Avisos por correo: instalar `herramientas/systemd/crud-avisos.service` y `crud-avisos.timer`, ajustando la ruta.

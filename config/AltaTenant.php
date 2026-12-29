@@ -31,15 +31,21 @@ class AltaTenant {
     /** Bases de este servidor con las que se puede crear un tenant: las que no usa otro tenant ni el sistema. */
     public static function bases(PDO $db) {
         return $db->query("SELECT datname FROM pg_database WHERE datname NOT IN ('postgres', 'template0', 'template1', " . $db->quote(DB_NAME) . ")
-            AND datname NOT LIKE 'importada\_%' AND datname NOT IN (SELECT valor FROM cfg_sistema WHERE clave = 'tenant.data_db_name') ORDER BY 1")->fetchAll(PDO::FETCH_COLUMN);
+            AND has_database_privilege(datname, 'CONNECT') AND datname NOT LIKE 'importada\_%' AND datname NOT IN (SELECT valor FROM cfg_sistema WHERE clave = 'tenant.data_db_name') ORDER BY 1")->fetchAll(PDO::FETCH_COLUMN);
     }
 
-    private static function conectar(PDO $db, $base) {
+    private static function conectar(PDO $db, $base, $directa = false) {
         $usuario = [DB_USER, DB_PASS];
         if (is_string($base) && preg_match(ImportarBase::NOMBRE, $base)) $usuario = self::$usuario = (new ImportarBase($db))->usuarioDeLista($base);
         elseif (!is_string($base) || !in_array($base, self::bases($db), true)) throw new ErrorAlta('Esa base de datos no existe, o ya la usa un tenant');
         $datos = new PDO(sprintf('pgsql:host=%s;port=%s;dbname=%s', DB_HOST, DB_PORT, $base), ...$usuario);
         $datos->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        // Para usarla directamente hay que poder cambiar sus tablas; para copiarla, leerlas
+        $puede = $directa ? "pg_has_role(relowner, 'USAGE')" : "has_table_privilege(c.oid, 'SELECT')";
+        if ($datos->query("SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = relnamespace WHERE relkind IN ('r', 'p') AND nspname NOT IN ('information_schema', 'pg_catalog', 'pg_toast')
+            AND (NOT has_schema_privilege(n.oid, 'USAGE') OR NOT $puede) LIMIT 1")->fetchColumn()) {
+            throw new ErrorAlta('El sistema no tiene permiso para ' . ($directa ? 'usar directamente' : 'leer') . ' esa base. Se le da en el servidor, con herramientas/sql/permitir_base.sql');
+        }
         return $datos;
     }
 
@@ -55,7 +61,7 @@ class AltaTenant {
         if (!in_array($modo, ['directa', 'copia', 'importada'], true) || ($modo === 'importada') !== (bool)preg_match(ImportarBase::NOMBRE, is_string($o['base'] ?? null) ? $o['base'] : '')) throw new ErrorAlta('Falta elegir si la base se copia o se usa directamente');
         if (!is_array($o['tablas'] ?? null)) throw new ErrorAlta('Falta elegir las tablas');
         if ($modo !== 'directa' && !is_bool($o['datos'] ?? null)) throw new ErrorAlta('Falta decir si van los registros');
-        $def = (new EsquemaBase(self::conectar($db, $o['base'] ?? null)))->definicion($o['tablas']);
+        $def = (new EsquemaBase(self::conectar($db, $o['base'] ?? null, $modo === 'directa')))->definicion($o['tablas']);
         return ['base' => $modo === 'directa' ? $o['base'] : $baseNueva, 'modulos' => $def['modulos'],
             'auditoria' => $modo !== 'directa' ? true : null, // anotar los cambios pondría triggers en las tablas del otro sistema
             'origen' => ['modo' => $modo, 'base' => $o['base'], 'datos' => $o['datos'] ?? true, 'soloConsulta' => $def['soloConsulta']]];

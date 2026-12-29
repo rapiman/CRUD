@@ -455,6 +455,12 @@ class UsuariosAPI {
                 return;
             }
             
+            // Con el correo se recupera la contraseña: el propio se cambia donde se pide
+            if ((int)obtenerUsuarioActual($this->configDb, $this->tenant_id)['id'] === $this->id && trim((string)$limpio['email']) !== trim((string)$antes['email'])) {
+                $this->sendResponse(400, 'Su propio correo se cambia en Mi Perfil, con su contraseña');
+                return;
+            }
+            
             $stmt = $this->configDb->prepare(SQLQueries::usuarios()['actualizar']);
             $this->bindParams($stmt, $limpio);
             $stmt->execute();
@@ -489,6 +495,9 @@ class UsuariosAPI {
                 $limpio[$campo] = is_scalar($data[$campo] ?? null) ? (string)$data[$campo] : null;
             }
             
+            // Con el correo se recupera la contraseña: quien use una sesión abierta no puede cambiarlo sin saberla
+            if (trim((string)$limpio['email']) !== trim((string)$antes['email']) && !$this->confirmaClave($antes, $data['password_actual'] ?? null)) return;
+            
             $queries = SQLQueries::perfil_usuario();
             
             if (!isset($queries['actualizar'])) {
@@ -512,6 +521,30 @@ class UsuariosAPI {
         } catch (PDOException $e) {
             $this->responderErrorGuardado('actualizar', $e);
         }
+    }
+
+    /** Responde y devuelve false si no es la contraseña de ese usuario. Los intentos se cuentan junto con los del ingreso. */
+    private function confirmaClave($usuario, $clave) {
+        if (!is_string($clave) || $clave === '') {
+            $this->sendResponse(400, 'Para cambiar el correo hay que escribir la contraseña actual');
+            return false;
+        }
+        $auth = SQLQueries::auth();
+        $intento = ['tenant_id' => $this->tenant_id, 'username' => $usuario['username'], 'ip' => Sesion::ip()];
+        $stmt = $this->configDb->prepare($auth['intento']);
+        $stmt->execute($intento);
+        if ($espera = (int)$stmt->fetchColumn()) {
+            $this->sendResponse(429, 'Demasiados intentos. Intente de nuevo en ' . ceil($espera / 60) . ' minutos');
+            return false;
+        }
+        $stmt = $this->configDb->prepare($auth['password_hash']);
+        $stmt->execute(['id' => $usuario['id'], 'tenant_id' => $this->tenant_id]);
+        if (!password_verify($clave, (string)$stmt->fetchColumn())) {
+            $this->sendResponse(403, 'La contraseña actual no es correcta');
+            return false;
+        }
+        $this->configDb->prepare($auth['intento_correcto'])->execute($intento);
+        return true;
     }
 
     private function handleDelete() {

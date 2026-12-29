@@ -336,6 +336,7 @@ class SQLQueries {
                 WHERE superadmin_id = :id ORDER BY anulado IS NOT NULL, id DESC",
             'token_crear' => "INSERT INTO cfg_superadmin_tokens (superadmin_id, nombre, token_hash, expira) VALUES (:id, :nombre, :hash, now() + make_interval(days => :dias)) RETURNING expira",
             'token_anular' => "UPDATE cfg_superadmin_tokens SET anulado = now() WHERE id = :token AND superadmin_id = :id AND anulado IS NULL RETURNING nombre",
+            'tokens_anular' => "UPDATE cfg_superadmin_tokens SET anulado = now() WHERE superadmin_id = :id AND anulado IS NULL",
             'anotar' => "INSERT INTO cfg_superadmin_registro (superadmin, accion, tenant, detalle, ip) VALUES (:superadmin, :accion, :tenant, CAST(:detalle AS jsonb), :ip)",
             'tenants' => "$tenants GROUP BY c.tenant_id, c.valor ORDER BY c.tenant_id",
             'tenant' => "$tenants AND c.valor = :codigo GROUP BY c.tenant_id, c.valor",

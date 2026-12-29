@@ -207,6 +207,7 @@ class ModalManager {
 			
 			this.mostrarModal(titulo, formularioHTML);
 			this.configurarEventosGuardar();
+			if (modulo === 'perfil_usuario') this.pedirClaveConCorreo(registro.email);
 			
 			setTimeout(() => {
 				this.inicializarRelacionesMM(modulo, registro);
@@ -750,6 +751,20 @@ class ModalManager {
 		}, 100);
 	}
 
+    // Mi Perfil: al cambiar el correo aparece la contraseña actual, que el servidor exige
+    pedirClaveConCorreo(actual) {
+        const correo = document.querySelector('#modalGenericoBody [name="email"]');
+        if (!correo) return;
+        const zona = document.createElement('div');
+        zona.className = 'mb-3';
+        zona.hidden = true;
+        zona.innerHTML = `<label class="form-label" for="perfil-clave">Contraseña actual</label>
+            <input type="password" class="form-control" id="perfil-clave" maxlength="72" autocomplete="current-password">
+            <div class="form-text">Se pide para cambiar el correo.</div>`;
+        (correo.closest('.mb-3') || correo).after(zona);
+        correo.addEventListener('input', () => { zona.hidden = correo.value.trim() === String(actual ?? '').trim(); });
+    }
+
     // Configurar eventos del botón guardar
     configurarEventosGuardar() {
         $('#modalGenericoGuardar').off('click').on('click', () => {
@@ -783,6 +798,9 @@ class ModalManager {
 		if (!this.validarFormulario(formData)) {
 			return;
 		}
+		// Después de lo que se anota en la consola
+		const clave = this.currentModulo === 'perfil_usuario' && document.getElementById('perfil-clave')?.value;
+		if (clave) formData.password_actual = clave;
 		
 		// cfg: Validar que el botón guardar existe
 		const botonGuardar = document.getElementById('modalGenericoGuardar');

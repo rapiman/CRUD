@@ -23,7 +23,6 @@ class ImportarBase {
     const MAXIMO_MB = 200;
     const DESCOMPRIMIDO_MB = 4096;
     const PARTE = 4194304;
-    const GRUPO = 'crud_importadas';
     const NOMBRE = '/^importada_[0-9a-f]{12}$/D';
 
     private $db;
@@ -102,7 +101,7 @@ class ImportarBase {
     public function usuario($base) {
         self::ruta($base);
         $clave = bin2hex(random_bytes(24));
-        $this->db->exec("ALTER ROLE $base PASSWORD '$clave'");
+        self::pedir($this->db, 'clave', [$base, $clave]);
         return [$base, $clave];
     }
 
@@ -114,10 +113,12 @@ class ImportarBase {
 
     /** La base y su usuario cambian de nombre juntos. */
     public static function renombrar(PDO $db, $desde, $hacia) {
-        $db->beginTransaction();
-        $db->exec("ALTER DATABASE $desde RENAME TO $hacia");
-        $db->exec("ALTER ROLE $desde RENAME TO $hacia");
-        $db->commit();
+        self::pedir($db, 'renombrar', [$desde, $hacia]);
+    }
+
+    /** Lo que solo puede un superusuario lo hacen las funciones de herramientas/sql/usuario_base.sql, que revisan que sea una base importada. */
+    private static function pedir(PDO $db, $que, array $datos) {
+        $db->prepare("SELECT crud_servidor.importada_$que(" . implode(', ', array_fill(0, count($datos), '?')) . ')')->execute($datos);
     }
 
     /** Ya es de un tenant: deja de ser una importación. */
@@ -129,13 +130,9 @@ class ImportarBase {
         $f = fopen($archivo, 'r');
         if (!$f || !flock($f, LOCK_EX | LOCK_NB) || self::leer($base)['estado'] !== 'cargando') return;
         try {
-            if (!$this->db->query("SELECT 1 FROM pg_roles WHERE rolname = '" . self::GRUPO . "'")->fetchColumn()) $this->db->exec('CREATE ROLE ' . self::GRUPO . ' NOLOGIN');
-            $this->db->exec("CREATE ROLE $base LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 30 IN ROLE " . self::GRUPO);
-            $this->db->exec("CREATE DATABASE $base OWNER $base TEMPLATE template0 ENCODING 'UTF8'");
-            $this->db->exec("REVOKE ALL ON DATABASE $base FROM PUBLIC");
-            $nueva = new PDO(sprintf('pgsql:host=%s;port=%s;dbname=%s', DB_HOST, DB_PORT, $base), DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-            $nueva->exec("ALTER SCHEMA public OWNER TO $base"); // todavía está vacía
-            $nueva = null;
+            self::pedir($this->db, 'crear', [$base]);
+            $this->db->exec("CREATE DATABASE $base TEMPLATE template0 ENCODING 'UTF8'");
+            self::pedir($this->db, 'entregar', [$base]);
             $this->restaurar($base, $archivo);
             $nueva = new PDO(sprintf('pgsql:host=%s;port=%s;dbname=%s', DB_HOST, DB_PORT, $base), ...$this->usuario($base));
             if (!$nueva->query("SELECT 1 FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema') LIMIT 1")->fetchColumn()) throw new InvalidArgumentException('El respaldo no trae ninguna tabla');
@@ -245,8 +242,9 @@ class ImportarBase {
 
     private function borrarBase($base) {
         self::ruta($base);
+        self::pedir($this->db, 'soltar', [$base]);
         $this->db->exec("DROP DATABASE IF EXISTS $base WITH (FORCE)");
-        $this->db->exec("DROP ROLE IF EXISTS $base");
+        self::pedir($this->db, 'quitar', [$base]);
     }
 
     /** Las de hace más de un día que no llegaron a ser un tenant. */

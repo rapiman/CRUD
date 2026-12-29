@@ -384,7 +384,7 @@ class SuperadminPantalla {
 
     cambiarClave() {
         this.ventana('Cambiar contraseña', this.campo('actual', 'Contraseña actual', '', { tipo: 'password', largo: 72 }) + this.campo('nueva', 'Contraseña nueva', '', { tipo: 'password', largo: 72, mas: 'minlength="8"', pista: 'Mínimo 8 caracteres.' })
-            + this.campo('repetir', 'Repetir la nueva', '', { tipo: 'password', largo: 72 }), 'Guardar', async f => {
+            + this.campo('repetir', 'Repetir la nueva', '', { tipo: 'password', largo: 72 }) + '<p class="small text-muted mb-0">Los tokens de Acceso por API se anulan, y hay que crearlos de nuevo.</p>', 'Guardar', async f => {
             const { actual, nueva, repetir } = f.elements;
             if (nueva.value !== repetir.value) throw new Error('Las contraseñas nuevas no son iguales');
             await this.llamar('cambiar_clave', { actual: actual.value, nueva: nueva.value });
