@@ -1069,6 +1069,10 @@ function cargarModuloMenu(modulo, filtro = null) {
         window.modulos.abrir();
         return;
     }
+    if (modulo === 'acceso_ia') {
+        window.accesoIA.abrir();
+        return;
+    }
     
     if (!window.configManager || !window.tableManager) {
         console.error('❌ ConfigManager o TableManager no disponibles');

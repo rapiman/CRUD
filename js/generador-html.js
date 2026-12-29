@@ -180,11 +180,11 @@ class GeneradorHTML {
 		`;
 	}
 	
-	// Roles, Módulos y Auditoría, si la persona puede verlas. Van en el grupo de Usuarios; sin ese grupo, al final del menú
+	// Roles, Módulos, Acceso de IA y Auditoría, si la persona puede verlas. Van en el grupo de Usuarios; sin ese grupo, al final del menú
 	itemsAdministracion(clase, grupo = null) {
 		const conUsuarios = (this.config.estructuraMenu || []).find(g => g.submenus.includes('usuarios') && this.config.modulos.usuarios && auth?.obtenerModulosPermitidos()?.includes('usuarios'));
 		if (conUsuarios?.id !== grupo?.id) return '';
-		return (window.roles?.itemMenu(clase, grupo?.id) || '') + (window.modulos?.itemMenu(clase, grupo?.id) || '') + (window.auditoria?.itemMenu(clase) || '');
+		return (window.roles?.itemMenu(clase, grupo?.id) || '') + (window.modulos?.itemMenu(clase, grupo?.id) || '') + (window.accesoIA?.itemMenu(clase, grupo?.id) || '') + (window.auditoria?.itemMenu(clase) || '');
 	}
 
 	// cfg: Generar menú lateral para el navbar (móvil) - MISMA ESTRUCTURA QUE SIDEBAR

@@ -37,7 +37,7 @@ class Campos {
         'modulo', 'requiere_cliente', 'requiere_referencia', 'formula', 'categorias', 'icono', 'imagen'];
 
     // Códigos que js/app.js (cargarModuloMenu) y la auditoría usan para otra cosa
-    const PANTALLAS = ['usuarios', 'perfil_usuario', 'roles', 'panel', 'modulos', 'diseno'];
+    const PANTALLAS = ['usuarios', 'perfil_usuario', 'roles', 'panel', 'modulos', 'diseno', 'acceso_ia'];
 
     private $config;
     private $datos;

@@ -16,6 +16,7 @@
   },
   "sql": ["veterinaria.sql"],
   "auditoria": true,
+  "api": true,
   "roles": [
     {
       "codigo": "RECEPCION",

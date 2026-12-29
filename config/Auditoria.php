@@ -8,6 +8,7 @@ require_once __DIR__ . '/Sesion.php';
  * usuarios, inicios de sesión y exportaciones.
  */
 class Auditoria {
+    const FUERA_DE_LA_API = ['usuarios', 'perfil_usuario', 'roles', 'acceso_ia']; // lo que un token no ve ni cambia
     const CAMPOS_USUARIO = ['username', 'nombre', 'apellido', 'email', 'telefono', 'rol', 'activo'];
 
     /** Lo configurado en el JSON, o null si el tenant no la usa. */
@@ -25,7 +26,7 @@ class Auditoria {
         $stmt->execute(['usuario_id' => $usuarioId, 'tenant_id' => $tenantId]);
         $quien = $stmt->fetch(PDO::FETCH_ASSOC) ?: ['usuario' => '(desconocido)', 'rol' => null];
         $datos->prepare(SQLQueries::auditoria()['contexto'])->execute([
-            json_encode($quien + ['usuario_id' => (int)$usuarioId, 'origen' => $origen, 'ip' => Sesion::ip()], JSON_UNESCAPED_UNICODE)]);
+            json_encode($quien + ['usuario_id' => (int)$usuarioId, 'origen' => Sesion::esDeToken() ? 'API' : $origen, 'ip' => Sesion::ip()], JSON_UNESCAPED_UNICODE)]);
         return $definicion;
     }
 
@@ -61,12 +62,19 @@ class Auditoria {
         return array_intersect_key($usuario ?: [], array_flip(self::CAMPOS_USUARIO));
     }
 
-    /** Módulos cuya auditoría puede ver la persona; null = todo, incluidos los inicios de sesión. */
+    /** Módulos cuya auditoría puede ver la persona; null = todo, incluidos los inicios de sesión. Un token de la API no ve la de usuarios, roles, tokens ni inicios. */
     public static function modulosPermitidos(PDO $config, $tenantId, $usuarioId) {
-        if ((new Permisos())->esSuperAdmin($usuarioId, $tenantId)) return null;
+        $deToken = Sesion::esDeToken();
+        if ((new Permisos())->esSuperAdmin($usuarioId, $tenantId)) {
+            if (!$deToken) return null;
+            $stmt = $config->prepare(SQLQueries::api_tokens()['modulos']);
+            $stmt->execute(['tenant_id' => $tenantId]);
+            return array_values(array_diff(array_merge($stmt->fetchAll(PDO::FETCH_COLUMN), ['diseno']), self::FUERA_DE_LA_API));
+        }
         $stmt = $config->prepare(SQLQueries::auditoria()['modulos']);
         $stmt->execute(['usuario_id' => $usuarioId, 'tenant_id' => $tenantId]);
-        return $stmt->fetchAll(PDO::FETCH_COLUMN);
+        $modulos = $stmt->fetchAll(PDO::FETCH_COLUMN);
+        return $deToken ? array_values(array_diff($modulos, self::FUERA_DE_LA_API)) : $modulos;
     }
 
     /** Nombres de los registros de otros módulos que aparecen en las filas: ['duenos' => [5 => 'Ana']] */

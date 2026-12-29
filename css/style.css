@@ -2281,6 +2281,7 @@ fieldset:disabled .filtros-fila .btn-close, fieldset:disabled .filtros-editar { 
     .modulos tr[data-codigo]:not(.modulos-usos) > * { width: 100%; border: 0; }
     .modulos-acciones .btn { margin: 0 .35rem 0 0; }
 }
+.acceso-ia .roles-tabla th:first-child { max-width: none; }
 .roles-tabla .modulos-usos td { padding: .5rem 1rem; text-align: left; }
 .input-group > .modulos-genero { flex: 0 0 5.5rem; }
 .modulos-iconos { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); gap: .35rem; }

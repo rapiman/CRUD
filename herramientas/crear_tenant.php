@@ -19,6 +19,8 @@
  * "panel" define la pantalla de inicio. Con --agregar el panel se reemplaza entero por el del archivo.
  * "avisos" define los correos y la campana (config/Avisos.php). Con --agregar se reemplazan por los del archivo; [] los quita.
  * "auditoria": true anota quién cambia qué; {"guardarDias": 365} borra además lo más antiguo; false deja de anotar.
+ * "api": true permite que ADMIN cree tokens para que una IA use el sistema con un rol (api/v1.php); false los deja a todos sin efecto.
+ *   Antes hay que cargar herramientas/sql/api_tokens.sql en configuraciones_db.
  * "calendario", dentro de un módulo con fecha, le agrega esa vista. Con --agregar queda como en el archivo.
  * "estados", dentro de un módulo, define qué cambios admite un select con opciones y en qué estados no se modifica el registro
  *   (config/Estados.php). El "codigo" de cada cambio es una acción más para los permisos de los roles.
@@ -269,6 +271,7 @@ function leerDefinicion($archivo, array $reservadas) {
         $dias = is_array($auditoria) && array_keys($auditoria) === ['guardarDias'] ? $auditoria['guardarDias'] : null;
         if (!is_int($dias) || $dias < 30) $errores[] = 'auditoria: puede ser true, false o {"guardarDias": 365}, con 30 días o más';
     }
+    if (isset($def['api']) && !is_bool($def['api'])) $errores[] = 'api: puede ser true o false';
     // Archivos con los SP propios, con ruta relativa al JSON
     $sqlPropio = '';
     foreach ((array)($def['sql'] ?? []) as $nombre) {
@@ -319,7 +322,7 @@ function leerDefinicion($archivo, array $reservadas) {
         }
     }
     return ['tenant' => $t, 'modulos' => ordenarModulos($modulos), 'roles' => $roles,
-        'menu' => $menu, 'usuario' => $u, 'sql' => $sqlPropio, 'panel' => $panel, 'avisos' => $porAvisar, 'auditoria' => $auditoria, 'advertencias' => array_unique($avisos)];
+        'menu' => $menu, 'usuario' => $u, 'sql' => $sqlPropio, 'panel' => $panel, 'avisos' => $porAvisar, 'auditoria' => $auditoria, 'api' => $def['api'] ?? null, 'advertencias' => array_unique($avisos)];
 }
 
 /** Revisa el panel y le agrega lo que necesita para calcular: la tabla de cada nombre y las opciones de cada lista. */
@@ -895,6 +898,11 @@ class Configuracion {
         $this->claves(['sistema.auditoria' => $auditoria ? 'true' : 'false', 'auditoria.definicion' => json_encode(is_array($auditoria) ? $auditoria : new stdClass())]);
     }
 
+    /** Sin "api" en el archivo no se toca. */
+    public function api($api) {
+        if ($api !== null) $this->claves(['sistema.api' => $api ? 'true' : 'false']);
+    }
+
     private function claves(array $claves) {
         foreach ($claves as $clave => $valor) {
             $id = $this->buscar('cfg_sistema', ['clave' => $clave]);
@@ -1257,6 +1265,7 @@ if ($def['avisos']) echo '  avisos: ' . (implode(', ', array_column($def['avisos
 if ($def['auditoria'] !== null) {
     echo '  auditoría: ' . (!$def['auditoria'] ? 'no' : (is_array($def['auditoria']) ? "sí, se guarda {$def['auditoria']['guardarDias']} días" : 'sí, sin borrar nada')) . "\n";
 }
+if ($def['api'] !== null) echo '  API para IA: ' . ($def['api'] ? 'sí' : 'no') . "\n";
 foreach ($def['menu'] as $g) echo "  menú {$g['nombre']}: " . implode(', ', $g['modulos']) . "\n";
 echo '  roles: ADMIN' . implode('', array_map(function ($r) { return ', ' . $r['codigo']; }, $def['roles'])) . "\n";
 if (array_filter($pendientes, function ($m) { return conArchivos($m['ficha'] ?? null); }) && !is_dir(Archivos::CARPETA)) {
@@ -1335,6 +1344,7 @@ try {
     $c->panel($def['panel']);
     $c->avisos($def['avisos']);
     $c->auditoria($def['auditoria']);
+    $c->api($def['api']);
     $c->porModulo('calendario', 'sistema.calendarios', $pendientes);
     $c->porModulo('estados', 'sistema.estados', $pendientes);
     $c->porModulo('ficha', 'sistema.fichas', $pendientes, true); // sin esta clave, el tenant usa la ventana

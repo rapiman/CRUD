@@ -13,6 +13,7 @@ class Sesion {
     /** @var array|null sesión ya validada en esta petición */
     private static $actual = null;
     private static $validada = false;
+    private static $deToken = false;
 
     public static function nuevoToken() {
         return bin2hex(random_bytes(32));
@@ -45,6 +46,19 @@ class Sesion {
         $stmt->bindValue(':user_agent', substr($_SERVER['HTTP_USER_AGENT'] ?? '', 0, 255));
         $stmt->execute();
         return $token;
+    }
+
+    /**
+     * Identidad de una petición de la API para IA (api/v1.php), que ya revisó el token. Desde aquí el resto del sistema la trata como la
+     * de una persona con ese rol. Las demás entradas no la usan: ahí un token de la API no vale.
+     */
+    public static function usarToken($usuarioId, $username) {
+        self::$actual = ['usuario_id' => (int)$usuarioId, 'username' => $username, 'token_hash' => null];
+        self::$validada = self::$deToken = true;
+    }
+
+    public static function esDeToken() {
+        return self::$deToken;
     }
 
     /**

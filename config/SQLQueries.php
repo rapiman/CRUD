@@ -46,7 +46,8 @@ class SQLQueries {
     
     public static function usuarios() {
         return [
-            'listar' => "SELECT * FROM sp_usuarios_listar(:tenant_id)",
+            // Sin las identidades de los tokens de la API, que se manejan en api/tokens.php
+            'listar' => "SELECT * FROM sp_usuarios_listar(:tenant_id) WHERE id NOT IN (SELECT u.id FROM usuarios u WHERE u.tenant_id = :tenant_id AND u.password_hash = '!api')",
             'nombres' => "SELECT id, trim(concat_ws(' ', nombre, apellido)) FROM usuarios WHERE tenant_id = :tenant_id",
             'crear' => "SELECT sp_usuarios_crear(:tenant_id, :username, :password_hash, :nombre, :apellido, :email, :telefono, :rol_id, :activo) as id",
             'actualizar' => "SELECT sp_usuarios_actualizar_admin(:id, :tenant_id, :username, :nombre, :apellido, :email, :telefono, :rol_id, :activo) as success",
@@ -313,6 +314,37 @@ class SQLQueries {
         ];
     }
 
+    /** Tokens de la API para IA (api/v1.php y api/tokens.php). La tabla está en herramientas/sql/api_tokens.sql. */
+    public static function api_tokens() {
+        return [
+            'activa' => "SELECT 1 FROM cfg_sistema WHERE tenant_id = :tenant_id AND clave = 'sistema.api' AND valor = 'true'",
+            'validar' => "UPDATE cfg_api_tokens t SET ultimo_uso = now(), ultima_ip = :ip
+                FROM usuarios u JOIN cfg_roles r ON r.id = u.rol_id AND r.tenant_id = u.tenant_id
+                JOIN cfg_sistema a ON a.tenant_id = u.tenant_id AND a.clave = 'sistema.api' AND a.valor = 'true'
+                JOIN cfg_sistema c ON c.tenant_id = u.tenant_id AND c.clave = 'tenant.codigo'
+                WHERE t.token_hash = :token_hash AND t.anulado IS NULL AND t.expira > now()
+                AND u.id = t.usuario_id AND u.tenant_id = t.tenant_id AND u.activo AND r.activo AND u.password_hash = '!api'
+                RETURNING t.expira, u.id AS usuario_id, u.username, u.tenant_id, c.valor AS tenant, r.nombre AS rol, r.es_super_admin IS TRUE AS es_super_admin",
+            'listar' => "SELECT t.id, u.username AS nombre, r.nombre AS rol, t.creado, t.creado_por, t.expira, t.anulado, t.anulado_por, t.ultimo_uso, t.ultima_ip, t.expira <= now() AS vencido
+                FROM cfg_api_tokens t JOIN usuarios u ON u.id = t.usuario_id JOIN cfg_roles r ON r.id = u.rol_id
+                WHERE t.tenant_id = :tenant_id ORDER BY t.anulado IS NOT NULL, t.id DESC",
+            'obtener' => "SELECT t.usuario_id, t.anulado, u.username AS nombre, r.nombre AS rol FROM cfg_api_tokens t JOIN usuarios u ON u.id = t.usuario_id
+                JOIN cfg_roles r ON r.id = u.rol_id WHERE t.id = :id AND t.tenant_id = :tenant_id FOR UPDATE OF t",
+            'rol' => "SELECT nombre FROM cfg_roles WHERE id = :id AND tenant_id = :tenant_id AND activo",
+            'bloquear' => "SELECT pg_advisory_xact_lock(hashtext('cfg_api_tokens'), :tenant_id)",
+            'identidad' => "SELECT id, activo, password_hash = '!api' AS de_token,
+                EXISTS (SELECT 1 FROM cfg_api_tokens t WHERE t.usuario_id = usuarios.id AND t.anulado IS NULL AND t.expira > now()) AS vigente FROM usuarios WHERE tenant_id = :tenant_id AND lower(username) = lower(:nombre)
+                ORDER BY password_hash = '!api', id LIMIT 1",
+            'crear_identidad' => "INSERT INTO usuarios (tenant_id, username, password_hash, nombre, apellido, rol_id, activo) VALUES (:tenant_id, :nombre, '!api', :nombre, '', :rol_id, true) RETURNING id",
+            'reusar_identidad' => "UPDATE usuarios SET username = :nombre, nombre = :nombre, rol_id = :rol_id, activo = true WHERE id = :id AND tenant_id = :tenant_id AND password_hash = '!api' RETURNING id",
+            'crear' => "INSERT INTO cfg_api_tokens (tenant_id, usuario_id, token_hash, creado_por, expira)
+                VALUES (:tenant_id, :usuario_id, :token_hash, :creado_por, now() + make_interval(days => :dias)) RETURNING id, expira",
+            'anular' => "UPDATE cfg_api_tokens SET anulado = now(), anulado_por = :anulado_por WHERE id = :id AND tenant_id = :tenant_id",
+            'desactivar' => "UPDATE usuarios SET activo = false WHERE id = :usuario_id AND tenant_id = :tenant_id AND password_hash = '!api'",
+            'modulos' => "SELECT codigo FROM cfg_modulos WHERE tenant_id = :tenant_id"
+        ];
+    }
+
     /** Archivos adjuntos a los registros (config/Archivos.php). "fichas" va a la base de configuración; lo demás, a la del tenant. */
     public static function archivos() {
         return [
@@ -560,7 +592,7 @@ class SQLQueries {
             'obtener' => "SELECT id, nombre, es_super_admin FROM cfg_roles WHERE id = :id AND tenant_id = :tenant_id AND activo",
             'por_codigo' => "SELECT id, activo FROM cfg_roles WHERE codigo = :codigo AND tenant_id = :tenant_id",
             'nombre_usado' => "SELECT 1 FROM cfg_roles WHERE tenant_id = :tenant_id AND activo AND lower(nombre) = lower(:nombre) AND id <> :id",
-            'personas' => "SELECT username FROM usuarios WHERE rol_id = :id AND tenant_id = :tenant_id AND activo ORDER BY username",
+            'personas' => "SELECT username || CASE WHEN password_hash = '!api' THEN ' (token, en Acceso de IA)' ELSE '' END FROM usuarios WHERE rol_id = :id AND tenant_id = :tenant_id AND activo ORDER BY username",
             'permisos' => "SELECT modulo, accion FROM cfg_rol_permisos WHERE rol_id = :id AND tenant_id = :tenant_id",
             // Sin perfil_usuario ni las listas hijas de los módulos genéricos, que se guardan con su registro
             'modulos' => "SELECT m.codigo, m.plural AS nombre, g.nombre AS grupo FROM cfg_modulos m
@@ -599,7 +631,7 @@ class SQLQueries {
                 JOIN cfg_sistema t ON t.tenant_id = c.tenant_id AND t.clave = 'tenant.activo' AND t.valor = 'true'
                 WHERE c.clave = 'tenant.codigo' AND a.valor = 'true' AND a.activo = true ORDER BY c.tenant_id",
             'usuarios' => "SELECT u.id, u.email, r.codigo AS rol FROM usuarios u JOIN cfg_roles r ON r.id = u.rol_id
-                WHERE u.tenant_id = :tenant_id AND u.activo = true AND r.activo = true ORDER BY u.id",
+                WHERE u.tenant_id = :tenant_id AND u.activo = true AND r.activo = true AND u.password_hash <> '!api' ORDER BY u.id",
             'revisar' => "SELECT sp_avisos_revisar(?::jsonb, ?::date, ?::boolean)",
             'encolar' => "SELECT sp_avisos_encolar(?, ?, ?, ?, ?)",
             'pendientes' => "SELECT * FROM sp_avisos_pendientes()",
