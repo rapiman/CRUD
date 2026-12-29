@@ -61,7 +61,17 @@ class Campos {
 
     /** $sp: cfg_modulos.sp del módulo, vacío si guarda con sus propias consultas. Sin él, si se pueden crear módulos. */
     public static function permitido(array $sistema, $sp = '') {
-        return ($sistema['sistema']['basePropia'] ?? '') === 'true' || (string)$sp !== '';
+        $propia = $sistema['sistema']['basePropia'] ?? '';
+        return $propia === 'true' || ($propia !== 'false' && (string)$sp !== ''); // 'false' lo pone crear_tenant.php en la base de otro sistema
+    }
+
+    /** Con una llave que no es un id numerado (sistema.llaves), "id_valor" es la columna id. */
+    private function esLlave($clave) {
+        return isset($this->modulo['llave']) && ($clave === 'id_valor' || in_array($clave, $this->modulo['llave'], true));
+    }
+
+    private function exigirNumerado() {
+        if (isset($this->modulo['llave'])) throw new InvalidArgumentException('Este módulo no lo admite, porque su tabla no se identifica con un ID numerado');
     }
 
     /** Si otro proceso tiene ocupada la tabla, se avisa en vez de dejar a todos esperando. */
@@ -166,6 +176,7 @@ class Campos {
      * "filas": singular (cómo se llama una fila) y columnas (sus nombres; parten como texto). Devuelve la clave creada.
      */
     private function agregarTabla($tipo, $etiqueta, array $campo) {
+        $this->exigirNumerado();
         $comun = ['tenant_id' => $this->tenantId, 'codigo' => $this->codigo];
         $propios = json_decode((string)($this->consultar($this->config, 'diseno', 'modulos', ['tenant_id' => $this->tenantId])->fetchAll(PDO::FETCH_KEY_PAIR)[$this->codigo] ?? ''), true) ?: [];
         if (isset($propios['crear']) || isset($propios['actualizar'])) throw new InvalidArgumentException('Este módulo se guarda con un procedimiento propio de la base de datos, que no conoce esta clase de campo');
@@ -384,6 +395,8 @@ class Campos {
         $columna = Diseno::columnaDe($campo);
         $es = function ($x) use ($clave, $columna) { return $x === $clave || $x === $columna; };
         $usos = [];
+        if ($this->esLlave($clave)) return ['Identifica a cada registro'];
+        foreach ($this->sistema['modulos'] as $m) foreach ($m['columnasFormulario'] ?? [] as $c) if (($c['options']['modulo'] ?? null) === $this->codigo && ($c['options']['campoId'] ?? 'id') === $clave) $usos[] = "Lo usa {$c['label']} de {$m['plural']}";
 
         if (!$porTipo && isset($campo['options']['formula'])) $n = 0; // sus datos salen de otros campos
         elseif (!$porTipo) {
@@ -723,6 +736,7 @@ class Campos {
         $relacion = is_array($campo['lista'] ?? null) ? $this->crearLista($campo['lista']) : (is_string($campo['relacion'] ?? null) ? $campo['relacion'] : '');
         $disponibles = $this->consultar($this->config, 'diseno', 'modulos', ['tenant_id' => $this->tenantId])->fetchAll(PDO::FETCH_COLUMN);
         if (!in_array($relacion, $disponibles, true)) throw new InvalidArgumentException('El módulo elegido no existe');
+        if (isset($this->sistema['modulos'][$relacion]['llave'])) throw new InvalidArgumentException('Ese módulo no se puede elegir, porque su tabla no se identifica con un ID numerado');
         return [$relacion, ['modulo' => $relacion, 'campoId' => 'id', 'campoNombre' => $this->nombreDe($relacion)]];
     }
 
@@ -774,6 +788,7 @@ class Campos {
 
     /** Si el módulo no tiene un campo código, se agrega. Con $numerar, los registros que ya hay reciben su número: 001, 002. Devuelve si lo agregó. */
     public function conCodigo($numerar) {
+        $this->exigirNumerado();
         $estado = $this->estadoCodigo();
         if (!$estado || $estado['activo']) throw new InvalidArgumentException($estado ? 'Estos registros ya se ven con su código' : 'Este módulo no puede usar un código');
         $this->sinFiltrosAMano();

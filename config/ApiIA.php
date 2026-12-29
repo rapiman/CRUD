@@ -75,7 +75,7 @@ class ApiIA {
             return $this->ir('crud.php', 'POST', ['module' => $modulo]);
         }
         $this->permitir($metodo, ['GET', 'PATCH', 'PUT', 'DELETE']);
-        $uno = ['module' => $modulo, 'id' => $this->id($id)];
+        $uno = ['module' => $modulo, 'id' => isset($this->sistema()[$modulo]['llave']) && $id !== null ? $id : $this->id($id)];
         if ($metodo === 'GET') return $this->ir('crud.php', 'GET', $uno + ['action' => 'obtener']);
         if ($metodo === 'DELETE') return $this->ir('crud.php', 'DELETE', $uno);
         $this->exigir($modulo, 'editar');

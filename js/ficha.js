@@ -482,7 +482,7 @@ class Ficha {
             const c = campos.find(x => x.name === campo);
             return c ? form.textoDetalle(c, registro[campo]) : registro[campo];
         };
-        f.titulo = f.id ? String(texto(def.titulo) || `#${f.id}`) : form.getTituloFormulario(f.modulo, false);
+        f.titulo = f.id ? String(texto(def.titulo) || window.configManager.nombreId(f.modulo, f.id) || config.singular) : form.getTituloFormulario(f.modulo, false);
         const resumen = f.id ? def.resumen.map(texto).filter(v => v !== null && v !== undefined && v !== '').join(' · ') : '';
         const puedeEditar = f.id && this.permite(f.modulo, 'editar', registro);
         const paneles = pestanas.map((p, i) => {

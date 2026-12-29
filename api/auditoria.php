@@ -35,12 +35,17 @@ try {
     $usuario = Sesion::requerir($config, $tenantId)['usuario_id'];
     if (Auditoria::definicion($config, $tenantId) === null) $fallar(404, 'Este tenant no usa auditoría');
 
+    $sistema = Diseno::configuracion($config, $tenantId);
     $filtro = [];
     foreach (['modulo', 'accion', 'usuario'] as $clave) {
         if (is_string($_GET[$clave] ?? null) && $_GET[$clave] !== '') $filtro[$clave] = $_GET[$clave];
     }
     foreach (['registro_id', 'operacion_id', 'antes_de'] as $clave) {
         if (!isset($_GET[$clave])) continue;
+        if ($clave === 'registro_id' && isset($sistema['modulos'][$filtro['modulo'] ?? '']['llave'])) {
+            $filtro['registro_llave'] = (string)$_GET[$clave];
+            continue;
+        }
         $filtro[$clave] = filter_var($_GET[$clave], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         if (!$filtro[$clave]) $fallar(400, "El valor de $clave no es válido");
     }
@@ -50,7 +55,6 @@ try {
         $fallar(403, 'No tiene permiso para ver esta auditoría');
     }
 
-    $sistema = Diseno::configuracion($config, $tenantId);
     $stmt = $config->prepare(SQLQueries::auditoria()['zona']);
     $stmt->execute(['tenant_id' => $tenantId]);
     $zona = new DateTimeZone($stmt->fetchColumn() ?: 'America/Santiago');
@@ -67,9 +71,10 @@ try {
     $hayMas = count($filas) > POR_PAGINA;
     $filas = array_slice($filas, 0, POR_PAGINA);
     foreach ($filas as &$f) {
-        $ocultas = Diseno::clavesOcultas($sistema['modulos'][$f['modulo']] ?? []);
+        $deModulo = $sistema['modulos'][$f['modulo']] ?? null;
+        $ocultas = Diseno::clavesOcultas($deModulo ?? []);
         if (isset($ocultas['nombre'])) $f['registro'] = null; // el título de cada fila es su nombre
-        foreach (['antes', 'despues'] as $lado) $f[$lado] = array_diff_key((array)$f[$lado], $ocultas);
+        foreach (['antes', 'despues'] as $lado) $f[$lado] = $deModulo ? Diseno::visible((array)$f[$lado], $deModulo) : (array)$f[$lado];
         $f['fecha'] = (new DateTimeImmutable($f['fecha']))->setTimezone($zona)->format('d-m-Y H:i:s');
     }
     unset($f);

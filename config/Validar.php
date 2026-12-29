@@ -43,7 +43,7 @@ class Validar {
             case 'ubicacion':
                 return preg_match(self::UBICACION, $v, $m) && abs((float)$m[1]) <= 90 && abs((float)$m[2]) <= 180 ? null : "$corto debe ser latitud y longitud, por ejemplo -33.4489,-70.6693";
             case 'select':
-                if (isset($c['options']['modulo'])) return ctype_digit($v) ? null : "$corto no es una opción de la lista";
+                if (isset($c['options']['modulo'])) return ctype_digit($v) || !empty($c['options']['llave']) ? null : "$corto no es una opción de la lista";
                 foreach ($c['options'] ?? [] as $o) if ((string)$o['value'] === $v && empty($o['inactiva'])) return null;
                 return "$corto no está entre las opciones";
         }

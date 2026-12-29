@@ -79,8 +79,8 @@ class Auditoria {
 
     /** Nombres de los registros de otros módulos que aparecen en las filas: ['duenos' => [5 => 'Ana']] */
     public static function nombres(PDO $datos, array $filas, array $modulos) {
-        $ids = [];
-        $reunir = function ($modulo, array $valores) use (&$reunir, &$ids, $modulos) {
+        $ids = $claveDe = [];
+        $reunir = function ($modulo, array $valores) use (&$reunir, &$ids, &$claveDe, $modulos) {
             foreach ($modulos[$modulo]['columnasFormulario'] ?? [] as $c) {
                 $valor = $valores[$c['name']] ?? null;
                 if ($valor === null) continue;
@@ -88,7 +88,8 @@ class Auditoria {
                     foreach ((array)$valor as $hija) $reunir($c['options']['moduloHijo'], (array)$hija);
                 } elseif (!empty($c['options']['modulo'])) {
                     $clave = $c['options']['modulo'] . '.' . ($c['options']['mostrar'] ?? $c['options']['campoNombre'] ?? 'nombre');
-                    foreach ((array)$valor as $id) $ids[$clave][(int)$id] = true;
+                    if (!empty($c['options']['llave'])) $claveDe[$clave] = $c['options']['campoId'];
+                    foreach ((array)$valor as $id) $ids[$clave][isset($claveDe[$clave]) ? (string)$id : (int)$id] = true;
                 }
             }
         };
@@ -99,6 +100,12 @@ class Auditoria {
         $nombres = [];
         foreach ($ids as $clave => $lista) {
             list($tabla, $campo) = explode('.', $clave); // salen de la configuración, no de la petición
+            if (isset($claveDe[$clave])) {
+                $stmt = $datos->prepare(sprintf('SELECT "%1$s"::text, "%2$s"::text FROM "%3$s" WHERE "%1$s"::text IN (SELECT jsonb_array_elements_text(?::jsonb))', $claveDe[$clave], $campo, $tabla));
+                $stmt->execute([json_encode(array_map('strval', array_keys($lista)), JSON_UNESCAPED_UNICODE)]);
+                $nombres[$tabla] = ($nombres[$tabla] ?? []) + $stmt->fetchAll(PDO::FETCH_KEY_PAIR);
+                continue;
+            }
             $stmt = $datos->prepare(sprintf('SELECT id, "%s"::text FROM "%s" WHERE id = ANY (?::integer[])', $campo, $tabla));
             $stmt->execute(['{' . implode(',', array_keys($lista)) . '}']);
             $nombres[$tabla] = ($nombres[$tabla] ?? []) + $stmt->fetchAll(PDO::FETCH_KEY_PAIR);

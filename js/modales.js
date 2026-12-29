@@ -258,7 +258,7 @@ class ModalManager {
 			}
 			
 			const nombreModulo = this.getNombreModulo(modulo);
-			const titulo = `Detalle de ${nombreModulo} #${id}`;
+			const titulo = `Detalle de ${nombreModulo} ${window.configManager.nombreId(modulo, id)}`;
 			const camposConfig = this.camposDetalle(modulo).filter(c => !c.oculto);
 			
 			if (!camposConfig || camposConfig.length === 0) {

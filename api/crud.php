@@ -113,6 +113,12 @@ class ApiRouter {
         
         $this->loadValidModules();
         $this->loadModuloConfig();
+        // Sin un id numerado, el registro se nombra con el texto que entrega su listado (config/CrudGenerico.php)
+        if ($this->conLlave($this->module)) $this->id = is_string($_GET['id'] ?? null) && $_GET['id'] !== '' ? $_GET['id'] : null;
+    }
+
+    private function conLlave($modulo) {
+        return isset($this->moduloConfig[$modulo]['llave']);
     }
 
     private function loadValidModules() {
@@ -183,7 +189,7 @@ class ApiRouter {
         
         $definido = array_column($this->moduloConfig[$this->module]['columnasFormulario'] ?? [], null, 'name')[$field] ?? null;
         $ajeno = isset(Diseno::clavesOcultas($this->moduloConfig[$this->module])[$field]) || ($definido && !Diseno::seEscribe($definido, false));
-        if ($ajeno || !$this->esEditableInline($this->module, $field)) {
+        if ($ajeno || $this->conLlave($this->module) || !$this->esEditableInline($this->module, $field)) {
             $this->sendResponse(403, "Campo '$field' no es editable inline");
             return;
         }
@@ -355,12 +361,13 @@ class ApiRouter {
                 $referencias = array_filter($this->moduloConfig[$this->module]['columnasFormulario'] ?? [], function ($c) use ($campo) {
                     return $c['name'] === $campo && $c['type'] === 'select' && !empty($c['options']['modulo']);
                 });
-                $padre = filter_var($_GET['relacion_id'] ?? null, FILTER_VALIDATE_INT);
-                if (!$referencias || !$padre) {
+                $deTexto = $referencias && $this->conLlave(reset($referencias)['options']['modulo']);
+                $padre = $deTexto ? (is_string($_GET['relacion_id'] ?? null) ? $_GET['relacion_id'] : '') : filter_var($_GET['relacion_id'] ?? null, FILTER_VALIDATE_INT);
+                if (!$referencias || ($deTexto ? $padre === '' : !$padre)) {
                     $this->sendResponse(400, 'Relación no válida');
                     return;
                 }
-                $data = array_values(array_filter($data, function ($fila) use ($campo, $padre) { return (int)($fila[$campo] ?? 0) === $padre; }));
+                $data = array_values(array_filter($data, function ($fila) use ($campo, $padre, $deTexto) { return $deTexto ? (string)($fila[$campo] ?? '') === $padre : (int)($fila[$campo] ?? 0) === $padre; }));
             }
 
             // Vista de calendario: solo los registros de los días que se muestran ("hasta" no se incluye)
@@ -562,7 +569,7 @@ class ApiRouter {
             $this->dataDb->commit();
             if ($this->method === 'POST') {
                 $this->sendResponse(201, ucfirst($this->module) . ' creado exitosamente', ['id' => $id]);
-            } elseif ($id) {
+            } elseif ($id || $id === '0') {
                 $this->sendResponse(200, ucfirst($this->module) . ' actualizado exitosamente');
             } else {
                 $this->sendResponse(404, 'Registro no actualizado');
@@ -748,7 +755,7 @@ class ApiRouter {
         }
         $importar = new Importar($moduleKey, $modulo, $campos, $listas, $nombres, $tambien);
         $puede = function ($accion) use ($permisos, $sesion) { return $permisos->verificarPermiso($sesion['usuario_id'], $this->module, $accion, $this->tenant_id); };
-        $actualiza = $puede('editar') && ($this->generico || isset($consultas['actualizar']));
+        $actualiza = $puede('editar') && !$this->conLlave($this->module) && ($this->generico || isset($consultas['actualizar']));
         $crea = $puede('crear');
         if (!$crea && !$actualiza) {
             $this->sendResponse(403, 'Para importar hace falta permiso para crear o editar');
@@ -1072,7 +1079,7 @@ class ApiRouter {
     }
 
     private function handlePut() {
-        if (!$this->id) {
+        if (!$this->id && $this->id !== '0') {
             $this->sendResponse(400, 'ID requerido para actualización');
             return;
         }
@@ -1176,7 +1183,7 @@ class ApiRouter {
     }
 
     private function handleDelete() {
-        if (!$this->id) {
+        if (!$this->id && $this->id !== '0') {
             $this->sendResponse(400, 'ID requerido para eliminación');
             return;
         }

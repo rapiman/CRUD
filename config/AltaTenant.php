@@ -1,6 +1,8 @@
 <?php
 require_once __DIR__ . '/Superadmin.php';
 require_once __DIR__ . '/Campos.php';
+require_once __DIR__ . '/EsquemaBase.php';
+require_once __DIR__ . '/ImportarBase.php';
 
 /** Lo que falló al crear, escrito para la persona. */
 class ErrorAlta extends InvalidArgumentException {}
@@ -14,6 +16,7 @@ class AltaTenant {
 
     public static $definicion; // las lee crear_tenant.php
     public static $clave;
+    public static $usuario; // [usuario, contraseña] de PostgreSQL con que trabaja una base importada
 
     /** Archivos de ejemplo con los que se puede partir: ['veterinaria' => 'Veterinaria Patitas'] */
     public static function plantillas() {
@@ -25,7 +28,40 @@ class AltaTenant {
         return $salida;
     }
 
-    /** $d: codigo, nombre, nombreCorto, admin (persona y password) y plantilla, o modulo y singular para partir con uno solo. Devuelve el código. */
+    /** Bases de este servidor con las que se puede crear un tenant: las que no usa otro tenant ni el sistema. */
+    public static function bases(PDO $db) {
+        return $db->query("SELECT datname FROM pg_database WHERE datname NOT IN ('postgres', 'template0', 'template1', " . $db->quote(DB_NAME) . ")
+            AND datname NOT LIKE 'importada\_%' AND datname NOT IN (SELECT valor FROM cfg_sistema WHERE clave = 'tenant.data_db_name') ORDER BY 1")->fetchAll(PDO::FETCH_COLUMN);
+    }
+
+    private static function conectar(PDO $db, $base) {
+        $usuario = [DB_USER, DB_PASS];
+        if (is_string($base) && preg_match(ImportarBase::NOMBRE, $base)) $usuario = self::$usuario = (new ImportarBase($db))->usuarioDeLista($base);
+        elseif (!is_string($base) || !in_array($base, self::bases($db), true)) throw new ErrorAlta('Esa base de datos no existe, o ya la usa un tenant');
+        $datos = new PDO(sprintf('pgsql:host=%s;port=%s;dbname=%s', DB_HOST, DB_PORT, $base), ...$usuario);
+        $datos->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        return $datos;
+    }
+
+    /** Lo que se muestra para elegir de una base: ['tablas' => EsquemaBase::tablas(), 'otras' => tablas en otros esquemas] */
+    public static function tablas(PDO $db, $base) {
+        $esquema = new EsquemaBase(self::conectar($db, $base));
+        return ['tablas' => array_values($esquema->tablas()), 'otras' => $esquema->fueraDePublic()];
+    }
+
+    /** $o: base, modo (directa, copia o importada), datos (salvo en directa, si van los registros) y tablas elegidas. Devuelve lo que se agrega a la definición. */
+    private static function desdeBase(PDO $db, array $o, $baseNueva) {
+        $modo = $o['modo'] ?? null;
+        if (!in_array($modo, ['directa', 'copia', 'importada'], true) || ($modo === 'importada') !== (bool)preg_match(ImportarBase::NOMBRE, is_string($o['base'] ?? null) ? $o['base'] : '')) throw new ErrorAlta('Falta elegir si la base se copia o se usa directamente');
+        if (!is_array($o['tablas'] ?? null)) throw new ErrorAlta('Falta elegir las tablas');
+        if ($modo !== 'directa' && !is_bool($o['datos'] ?? null)) throw new ErrorAlta('Falta decir si van los registros');
+        $def = (new EsquemaBase(self::conectar($db, $o['base'] ?? null)))->definicion($o['tablas']);
+        return ['base' => $modo === 'directa' ? $o['base'] : $baseNueva, 'modulos' => $def['modulos'],
+            'auditoria' => $modo !== 'directa' ? true : null, // anotar los cambios pondría triggers en las tablas del otro sistema
+            'origen' => ['modo' => $modo, 'base' => $o['base'], 'datos' => $o['datos'] ?? true, 'soloConsulta' => $def['soloConsulta']]];
+    }
+
+    /** $d: codigo, nombre, nombreCorto, admin (persona y password) y origen (ver desdeBase), plantilla, o modulo y singular para partir con uno solo. Devuelve el código. */
     public static function desdeFormulario(PDO $db, array $d) {
         $codigo = strtoupper(Superadmin::texto($d, 'codigo', 'el código', 40));
         if (!preg_match('/^[A-Z][A-Z0-9_]*$/D', $codigo)) throw new ErrorAlta('El código parte con una letra y lleva solo letras sin tilde, números y guion bajo');
@@ -36,7 +72,8 @@ class AltaTenant {
             return !$stmt->fetchColumn();
         };
         if (!$libre("SELECT 1 FROM cfg_sistema WHERE clave = 'tenant.codigo' AND valor = ?", $codigo)) throw new ErrorAlta("Ya existe el tenant $codigo");
-        if (!$libre('SELECT 1 FROM pg_database WHERE datname = ?', $base) || !$libre("SELECT 1 FROM pg_get_keywords() WHERE catcode IN ('R', 'T') AND word = ?", $base)) {
+        $directa = is_array($d['origen'] ?? null) && ($d['origen']['modo'] ?? null) === 'directa'; // no crea ninguna base
+        if (!$directa && (!$libre('SELECT 1 FROM pg_database WHERE datname = ?', $base) || (($d['origen']['modo'] ?? null) === 'importada' && !$libre('SELECT 1 FROM pg_roles WHERE rolname = ?', $base)) || !$libre("SELECT 1 FROM pg_get_keywords() WHERE catcode IN ('R', 'T') AND word = ?", $base))) {
             throw new ErrorAlta("El código $codigo no se puede usar, porque el servidor ya usa ese nombre; elegir otro");
         }
         $admin = is_array($d['admin'] ?? null) ? $d['admin'] : [];
@@ -46,7 +83,12 @@ class AltaTenant {
         $tenant = ['codigo' => $codigo, 'nombre' => Superadmin::texto($d, 'nombre', 'el nombre', 100), 'nombreCorto' => Superadmin::texto($d, 'nombreCorto', 'el nombre corto', 20), 'base' => $base];
 
         $plantilla = $d['plantilla'] ?? '';
-        if ($plantilla !== '') {
+        if (isset($d['origen'])) {
+            if (!is_array($d['origen'])) throw new ErrorAlta('Datos no válidos');
+            $def = self::desdeBase($db, $d['origen'], $base);
+            $def['tenant'] = ['base' => $def['base']] + $tenant;
+            unset($def['base']);
+        } elseif ($plantilla !== '') {
             if (!is_string($plantilla) || !isset(self::plantillas()[$plantilla])) throw new ErrorAlta('Esa plantilla no existe');
             $def = json_decode(file_get_contents(self::PLANTILLAS . "/$plantilla.json"), true);
             unset($def['avisos'], $def['tenant']['slogan']); // sin correos hasta que alguien los configure
@@ -59,6 +101,7 @@ class AltaTenant {
                 'campos' => [['nombre' => 'nombre', 'etiqueta' => 'Nombre', 'requerido' => true]]]]];
         }
         self::crear(['usuario' => $persona] + $def, $clave);
+        if (($def['origen']['modo'] ?? '') === 'importada') ImportarBase::entregar($def['origen']['base']);
         return $codigo;
     }
 
@@ -74,7 +117,7 @@ class AltaTenant {
             require __DIR__ . '/../herramientas/crear_tenant.php';
         } finally {
             ob_end_clean();
-            self::$clave = null;
+            self::$clave = self::$usuario = null;
         }
     }
 }

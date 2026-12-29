@@ -47,6 +47,13 @@ class Diseno {
         $stmt = $config->prepare(SQLQueries::configuracion_sistema()['obtener_completa']);
         $stmt->execute(['tenant_id' => $tenantId]);
         $sistema = json_decode((string)$stmt->fetchColumn(), true);
+        foreach (json_decode($sistema['sistema']['llaves'] ?? '', true) ?: [] as $codigo => $llave) {
+            if (!isset($sistema['modulos'][$codigo])) continue;
+            $sistema['modulos'][$codigo]['llave'] = $llave;
+            foreach ($sistema['modulos'][$codigo]['columnasFormulario'] ?? [] as $i => $c) { // se escribe al crear y después no cambia
+                if (in_array($c['name'] === 'id_valor' ? 'id' : $c['name'], $llave, true)) $sistema['modulos'][$codigo]['columnasFormulario'][$i] = ['bloqueado' => true, 'pedirAlCrear' => true] + $c;
+            }
+        }
         if (!isset($sistema['sistema']['fichas'], $sistema['modulos'])) return $sistema;
         $fichas = json_decode($sistema['sistema']['fichas'], true) ?: [];
         $estados = json_decode($sistema['sistema']['estados'] ?? '', true) ?: [];
@@ -151,6 +158,15 @@ class Diseno {
         $claves = [];
         foreach ($modulo['noDisponibles'] ?? [] as $c) array_push($claves, $c['name'], self::columnaDe($c));
         return array_flip($claves);
+    }
+
+    /** Columnas que parecen una clave: no se envían al navegador si no son un campo del módulo. */
+    const SECRETOS = '/(password|passwd|contrasena|secret|(^|_)token(_|$)|(^|_)hash(_|$)|(^|_)pin$)/';
+
+    /** Una fila sin las claves que tenga su tabla y sin los campos no disponibles para la persona. */
+    public static function visible(array $fila, array $modulo) {
+        $propias = array_flip(array_merge(array_column($modulo['columnasFormulario'] ?? [], 'name'), array_column($modulo['columnasTablas'] ?? [], 'field')));
+        return array_filter(array_diff_key($fila, self::clavesOcultas($modulo)), function ($c) use ($propias) { return isset($propias[$c]) || !preg_match(self::SECRETOS, $c); }, ARRAY_FILTER_USE_KEY);
     }
 
     /** Si la persona puede escribir en ese campo; $creando porque algunos se llenan solo al crear. */

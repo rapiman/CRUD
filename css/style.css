@@ -2310,4 +2310,5 @@ body.super { padding-top: 0; }
 .super-tenant h3 { margin: 1rem 0 .25rem; font-size: .8rem; font-weight: 600; color: #64748b; }
 .super-tenant ul { margin: 0; padding: 0; list-style: none; }
 .super-tenant li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .5rem 0; border-top: 1px solid #eef2f7; }
+.super-tablas { max-height: 320px; overflow: auto; padding: .5rem .75rem; border: 1px solid #e3e6ea; border-radius: 8px; overflow-wrap: anywhere; }
 .super-tenant li > div { min-width: 0; overflow-wrap: anywhere; }

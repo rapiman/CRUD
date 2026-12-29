@@ -171,7 +171,7 @@ class Calendario {
     }
 
     async verFicha(modulo, id) {
-        if (window.ficha?.definicion(modulo)) return window.ficha.abrir(modulo, Number(id));
+        if (window.ficha?.definicion(modulo)) return window.ficha.abrir(modulo, CONFIGURACION_SISTEMA.modulos[modulo].llave ? id : Number(id));
         await modalManager.abrirModalVerDetalle(modulo, id);
         const pie = document.querySelector('#modalGenerico .modal-footer');
         window.configManager.getAccionesModulo(modulo).filter(a => ['editar', 'eliminar'].includes(a.id)).forEach(a => {

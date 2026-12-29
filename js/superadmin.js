@@ -12,12 +12,13 @@ class SuperadminPantalla {
 
     get token() { return sessionStorage.getItem(this.clave); }
 
+    /** Si datos es un trozo de archivo, accion son los parámetros de la dirección. */
     async llamar(accion = null, datos = {}) {
         let respuesta, r;
         try {
-            respuesta = await fetch('api/superadmin.php', {
-                method: accion ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...(this.token && { 'X-Superadmin-Token': this.token }) },
-                body: accion && JSON.stringify({ accion, ...datos })
+            respuesta = await fetch('api/superadmin.php' + (datos instanceof Blob ? '?' + accion : ''), {
+                method: accion ? 'POST' : 'GET', headers: { 'Content-Type': datos instanceof Blob ? 'application/octet-stream' : 'application/json', ...(this.token && { 'X-Superadmin-Token': this.token }) },
+                body: datos instanceof Blob ? datos : accion && JSON.stringify({ accion, ...datos })
             });
             r = await respuesta.json();
         } catch {
@@ -175,12 +176,13 @@ class SuperadminPantalla {
         const { plantillas } = this.datos, valores = f => Object.fromEntries(new FormData(f));
         const form = this.ventana('Nuevo tenant', this.campo('empresa', 'Nombre') + `<div class="row"><div class="col-sm-6">${this.campo('codigo', 'Código', '', { largo: 40, mas: 'pattern="[A-Za-z][A-Za-z0-9_]*" title="Parte con una letra; letras sin tilde, números y guion bajo"', pista: 'Va en su dirección y no se cambia después.' })}</div>
                 <div class="col-sm-6">${this.campo('nombreCorto', 'Nombre corto', '', { largo: 20, pista: 'Para el teléfono.' })}</div></div>
-            <div class="mb-3"><label class="form-label" for="super-plantilla">Partir con</label><select class="form-select" id="super-plantilla" name="plantilla"><option value="">Un solo módulo</option>
+            <div class="mb-3"><label class="form-label" for="super-plantilla">Partir con</label><select class="form-select" id="super-plantilla" name="plantilla"><option value="">Un solo módulo</option><option value="_base">Una base de datos que ya existe</option><option value="_archivo">Un respaldo de PostgreSQL</option>
                 ${Object.entries(plantillas).map(([c, n]) => `<option value="${h(c)}">Copia del ejemplo ${h(n)}</option>`).join('')}</select></div>
+            <div data-base hidden></div>
             <div class="row" data-modulo><div class="col-sm-6">${this.campo('modulo', 'Primer módulo', 'Clientes', { largo: 40 })}</div><div class="col-sm-6">${this.campo('singular', 'Un registro se llama', 'Cliente', { largo: 40 })}</div>
                 <p class="form-text mt-0">Parte solo con el campo Nombre. Los demás campos y módulos los agrega su ADMIN.</p></div>
             <h3 class="fs-6 mt-2">Primer usuario ADMIN</h3>${this.persona()}`, 'Crear', async f => {
-            const v = valores(f), { codigo } = await this.llamar('crear_tenant', { codigo: v.codigo, nombre: v.empresa, nombreCorto: v.nombreCorto, plantilla: v.plantilla, modulo: v.modulo, singular: v.singular,
+            const v = valores(f), { codigo } = await this.llamar('crear_tenant', { codigo: v.codigo, nombre: v.empresa, nombreCorto: v.nombreCorto, ...(['_base', '_archivo'].includes(v.plantilla) ? { origen: this.origen(f) } : { plantilla: v.plantilla, modulo: v.modulo, singular: v.singular }),
                 admin: { username: v.username, nombre: v.nombre, apellido: v.apellido, email: v.email, telefono: v.telefono, password: v.password } });
             return `Tenant creado. Se entra en <a href="index.html?tenant=${encodeURIComponent(codigo)}" target="_blank" rel="noopener">index.html?tenant=${h(codigo)}</a>`;
         }, 'Creando...');
@@ -190,7 +192,118 @@ class SuperadminPantalla {
         plantilla.onchange = () => {
             modulo.hidden = plantilla.value !== '';
             modulo.querySelectorAll('input').forEach(i => { i.disabled = modulo.hidden; });
+            const lugar = form.querySelector('[data-base]');
+            lugar.innerHTML = '';
+            this.elegirBase(lugar, plantilla.value === '_base');
+            if (plantilla.value === '_archivo') this.elegirArchivo(lugar);
         };
+    }
+
+    // ---- Tenant desde una base de datos
+
+    async elegirBase(lugar, mostrar) {
+        lugar.hidden = !mostrar;
+        if (!mostrar) return;
+        lugar.innerHTML = '<p class="text-muted">Buscando las bases...</p>';
+        try {
+            const bases = await this.llamar('bases');
+            if (lugar.hidden || lugar.querySelector('[type=file]')) return;
+            lugar.innerHTML = `<div class="mb-3"><label class="form-label" for="super-base">Base de datos</label><select class="form-select" id="super-base" name="base" required><option value="">Elegir...</option>${bases.map(b => `<option>${h(b)}</option>`).join('')}</select></div>
+                <fieldset class="mb-3"><legend class="form-label fs-6">Cómo se usa</legend>
+                    <div class="form-check"><input class="form-check-input" type="radio" name="modo" value="copia" id="super-copia" checked><label class="form-check-label" for="super-copia">Copiarla a una base nueva</label><div class="form-text mt-0">La original no se toca.</div></div>
+                    <div class="form-check ms-4" data-datos><input class="form-check-input" type="checkbox" name="datos" id="super-datos" checked><label class="form-check-label" for="super-datos">Con sus registros</label></div>
+                    <div class="form-check"><input class="form-check-input" type="radio" name="modo" value="directa" id="super-directa"><label class="form-check-label" for="super-directa">Usarla directamente</label><div class="form-text mt-0">Lo que se cambie aquí cambia los datos reales del otro sistema. Se le agregan las funciones de este sistema, pero no se modifican sus tablas.</div></div></fieldset>
+                <div data-tablas></div>`;
+            const base = lugar.querySelector('[name=base]'), tablas = lugar.querySelector('[data-tablas]');
+            let leidas = null;
+            const dibujar = () => {
+                const copia = lugar.querySelector('[name=modo]:checked').value === 'copia';
+                lugar.querySelector('[data-datos]').hidden = !copia;
+                if (leidas) this.dibujarTablas(tablas, leidas);
+            };
+            lugar.querySelectorAll('[name=modo]').forEach(r => { r.onchange = dibujar; });
+            base.onchange = async () => {
+                const elegida = base.value;
+                leidas = null;
+                tablas.innerHTML = elegida ? '<p class="text-muted">Leyendo las tablas...</p>' : '';
+                if (!elegida) return;
+                try {
+                    const r = await this.llamar('tablas', { base: elegida });
+                    if (base.value !== elegida) return;
+                    leidas = r;
+                    dibujar();
+                } catch (x) {
+                    if (base.value === elegida) tablas.innerHTML = `<div class="alert alert-warning">${h(x.message)}</div>`;
+                }
+            };
+        } catch (x) {
+            lugar.innerHTML = `<div class="alert alert-warning">${h(x.message)}</div>`;
+        }
+    }
+
+    /** El respaldo se sube por partes y el servidor lo carga en una base nueva; después se eligen sus tablas. */
+    elegirArchivo(lugar) {
+        lugar.hidden = false;
+        lugar.innerHTML = `<div class="mb-3"><label class="form-label" for="super-archivo">Archivo del respaldo</label><input class="form-control" type="file" id="super-archivo" accept=".sql,.gz,.dump,.backup,.tar,.bak">
+                <div class="form-text">De pg_dump, en SQL o en su formato propio, también comprimido con gzip. Hasta 200 MB. Se carga en una base nueva; si el tenant no se crea, se elimina al día siguiente.</div></div>
+            <div data-avance role="status"></div><input type="hidden" name="base"><input type="hidden" name="modo" value="importada">
+            <div class="form-check mb-3" data-datos hidden><input class="form-check-input" type="checkbox" name="datos" id="super-datos" checked><label class="form-check-label" for="super-datos">Con sus registros</label></div><div data-tablas></div>`;
+        const [archivo, avance, base, datos, tablas] = ['[type=file]', '[data-avance]', '[name=base]', '[data-datos]', '[data-tablas]'].map(s => lugar.querySelector(s));
+        archivo.onchange = async () => {
+            const f = archivo.files[0], sigue = () => archivo.isConnected && archivo.files[0] === f, decir = t => { avance.innerHTML = `<p class="text-muted">${t}</p>`; };
+            base.value = tablas.innerHTML = avance.innerHTML = '';
+            datos.hidden = true;
+            if (!f) return;
+            try {
+                const r = await this.llamar('importar', { archivo: f.name, bytes: f.size });
+                for (let desde = 0; desde < f.size; desde += r.parte) {
+                    if (!sigue()) return;
+                    decir(`Subiendo, ${Math.floor(desde / f.size * 100)} %`);
+                    await this.llamar(new URLSearchParams({ importar: r.base, desde }).toString(), f.slice(desde, desde + r.parte));
+                }
+                await this.llamar('importar_cargar', { base: r.base });
+                decir('Cargando el respaldo. Puede tardar varios minutos si es grande');
+                for (let e; e?.estado !== 'lista';) {
+                    await new Promise(listo => setTimeout(listo, 1500));
+                    if (!sigue()) return;
+                    e = await this.llamar('importar_estado', { base: r.base });
+                    if (e.estado === 'error') throw new Error(e.mensaje);
+                }
+                const leidas = await this.llamar('tablas', { base: r.base });
+                if (!sigue()) return;
+                avance.innerHTML = '';
+                base.value = r.base;
+                datos.hidden = false;
+                this.dibujarTablas(tablas, leidas);
+            } catch (x) {
+                if (sigue()) avance.innerHTML = `<div class="alert alert-warning">${h(x.message)}</div>`;
+            }
+        };
+    }
+
+    /** Cada tabla que se marca queda como un módulo. */
+    dibujarTablas(lugar, { tablas, otras }) {
+        const antes = new Map([...lugar.querySelectorAll('[name=tabla]')].map(i => [i.value, i.checked]));
+        const sirve = t => t.estado !== 'no';
+        const nota = t => [t.estado === 'completo' ? '' : t.motivo, t.estado === 'consulta' ? 'queda solo para consulta' : '', t.llave?.length ? `se identifica con ${t.llave.join(' y ')}` : '',
+            sirve(t) && t.omitidos.length ? `sin ${t.omitidos.map(o => `${o.campo} (${o.motivo})`).join(', ')}` : ''].filter(Boolean).join('; ');
+        lugar.innerHTML = `<fieldset><legend class="form-label fs-6">Tablas que quedan como módulos</legend>
+            <div class="mb-1"><button type="button" class="btn btn-sm btn-link px-0 me-3" data-marcar="1">Marcar todas</button><button type="button" class="btn btn-sm btn-link px-0" data-marcar="">Ninguna</button> <span class="small text-muted ms-2" role="status"></span></div>
+            <div class="super-tablas">${tablas.map((t, i) => `<div class="form-check"><input class="form-check-input" type="checkbox" name="tabla" value="${h(t.tabla)}" id="super-tabla-${i}" ${sirve(t) ? (antes.get(t.tabla) ? 'checked' : '') : 'disabled'}>
+                <label class="form-check-label" for="super-tabla-${i}">${h(t.plural)} <span class="small text-muted">${h(t.tabla)}, ${t.campos} ${t.campos === 1 ? 'campo' : 'campos'}${t.registros === null ? '' : `, cerca de ${t.registros.toLocaleString('es-CL')} registros`}</span></label>
+                ${nota(t) ? `<div class="form-text mt-0">${h(nota(t))}</div>` : ''}</div>`).join('') || '<p class="text-muted m-0">No tiene tablas</p>'}</div>
+            ${otras ? `<p class="form-text">Hay ${otras} ${otras === 1 ? 'tabla' : 'tablas'} en otros esquemas de la base, que no se muestran.</p>` : ''}</fieldset>`;
+        const cajas = [...lugar.querySelectorAll('[name=tabla]:not(:disabled)')], cuenta = () => { lugar.querySelector('[role=status]').textContent = `${cajas.filter(c => c.checked).length} de ${tablas.length}`; };
+        lugar.querySelectorAll('[data-marcar]').forEach(b => { b.onclick = () => { cajas.forEach(c => { c.checked = !!b.dataset.marcar; }); cuenta(); }; });
+        cajas.forEach(c => { c.onchange = cuenta; });
+        cuenta();
+    }
+
+    origen(form) {
+        const f = new FormData(form), tablas = f.getAll('tabla'), modo = f.get('modo');
+        if (!f.get('base')) throw new Error(modo === 'importada' ? 'Falta subir el respaldo, o esperar que termine de cargarse' : 'Falta elegir la base de datos');
+        if (!tablas.length) throw new Error('Falta marcar al menos una tabla');
+        return { base: f.get('base'), modo, tablas, ...(modo !== 'directa' && { datos: f.has('datos') }) };
     }
 
     editarTenant(t) {

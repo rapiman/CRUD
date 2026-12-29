@@ -1,7 +1,7 @@
 -- SP genéricos: hacen el CRUD normal de cualquier tabla de la base del tenant.
 -- Los instala herramientas/crear_tenant.php y se pueden volver a ejecutar sin efectos.
 --
--- La tabla necesita una columna id. Las relaciones se reconocen por el nombre:
+-- La tabla necesita una columna id numerada; para otras llaves está sp_crud_llave.sql. Las relaciones se reconocen por el nombre:
 --   filas hijas:      tabla mascotas_vacunas (mascotas_id, ...)          en p_datos: "vacunas":  [{"vacuna": "..."}]
 --   muchos a muchos:  tabla planes_servicios (planes_id, relacionado_id) en p_datos: "servicios": [1, 2]
 -- Una lista vacía quita todo; si la lista no viene en p_datos, no se toca.
@@ -9,8 +9,9 @@
 -- p_ref: textos de otros módulos que acompañan a cada fila, por ejemplo
 --   [{"campo": "dueno_id",  "tabla": "duenos",    "mostrar": "nombre", "como": "dueno_nombre"},
 --    {"campo": "servicios", "tabla": "servicios", "mostrar": "nombre", "como": "servicios", "varios": true}]
-CREATE OR REPLACE FUNCTION sp_crud_listar(p_tabla text, p_ref jsonb DEFAULT '[]', p_id integer DEFAULT NULL)
-RETURNS SETOF jsonb LANGUAGE plpgsql STABLE AS $$
+-- "clave" es la columna del otro módulo a la que apunta el campo, si no es id. Devuelve lo que se agrega a la fila t.
+CREATE OR REPLACE FUNCTION sp_crud_textos(p_tabla text, p_ref jsonb)
+RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$
 DECLARE
   r jsonb;
   v_extra text := '';
@@ -22,11 +23,18 @@ BEGIN
         r->>'como', r->>'mostrar', p_tabla || '_' || (r->>'campo'), r->>'tabla', p_tabla || '_id');
     ELSE
       v_extra := v_extra || format(
-        ' || jsonb_build_object(%L, (SELECT o.%I::text FROM %I o WHERE o.id = t.%I))',
-        r->>'como', r->>'mostrar', r->>'tabla', r->>'campo');
+        ' || jsonb_build_object(%L, (SELECT o.%I::text FROM %I o WHERE o.%I = t.%I))',
+        r->>'como', r->>'mostrar', r->>'tabla', COALESCE(r->>'clave', 'id'), r->>'campo');
     END IF;
   END LOOP;
-  RETURN QUERY EXECUTE format('SELECT to_jsonb(t)%s FROM %I t WHERE $1 IS NULL OR t.id = $1 ORDER BY t.id', v_extra, p_tabla)
+  RETURN v_extra;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION sp_crud_listar(p_tabla text, p_ref jsonb DEFAULT '[]', p_id integer DEFAULT NULL)
+RETURNS SETOF jsonb LANGUAGE plpgsql STABLE AS $$
+BEGIN
+  RETURN QUERY EXECUTE format('SELECT to_jsonb(t)%s FROM %I t WHERE $1 IS NULL OR t.id = $1 ORDER BY t.id', sp_crud_textos(p_tabla, p_ref), p_tabla)
     USING p_id;
 END;
 $$;

@@ -71,10 +71,16 @@ class ConfigManager {
     }
 
     // Generar título de formulario
+    /** Cómo se nombra un registro por su id: #5, #A-01 o, si su llave son varias columnas, #2026, 15 */
+    nombreId(modulo, id) {
+        const llave = window.CONFIGURACION_SISTEMA?.modulos?.[modulo]?.llave;
+        return !llave ? `#${id}` : llave.length ? `#${llave.length > 1 ? JSON.parse(id).join(', ') : id}` : '';
+    }
+
     getTituloFormulario(modulo, esEdicion = false, id = null) {
         const nombre = this.getNombreModulo(modulo);
         if (esEdicion) {
-            return `Editar ${nombre}${id ? ` #${id}` : ''}`;
+            return `Editar ${nombre}${id ? ` ${this.nombreId(modulo, id)}` : ''}`;
         } else {
             const femenino = String(this.getGenero(modulo)).toUpperCase().startsWith('F');
             return `${femenino ? 'Nueva' : 'Nuevo'} ${nombre}`;

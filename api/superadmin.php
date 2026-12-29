@@ -2,7 +2,8 @@
 /**
  * Administración de los tenants y de sus usuarios ADMIN, para superadmin.html. Usa su propia sesión (X-Superadmin-Token), no la de un tenant.
  *   GET                     los tenants con sus ADMIN, y las plantillas para crear otro
- *   POST {accion, ...}      ingresar, salir, cambiar_clave, crear_tenant, guardar_tenant, guardar_admin
+ *   POST {accion, ...}      ingresar, salir, cambiar_clave, bases, tablas, importar, importar_cargar, importar_estado, crear_tenant, guardar_tenant, guardar_admin
+ *   POST ?importar=base&desde=n   un trozo de un respaldo, tal cual (config/ImportarBase.php)
  */
 ini_set('display_errors', '0');
 header('Content-Type: application/json; charset=utf-8');
@@ -18,7 +19,8 @@ $fallar = function ($codigo, $mensaje) use ($responder) { $responder($codigo, ['
 
 $metodo = $_SERVER['REQUEST_METHOD'];
 if (!in_array($metodo, ['GET', 'POST'], true)) $fallar(405, 'Método no permitido');
-$d = $metodo === 'POST' ? json_decode(file_get_contents('php://input'), true) : ['accion' => 'ver'];
+$trozo = $metodo === 'POST' && isset($_GET['importar']);
+$d = $trozo ? ['accion' => 'importar_trozo'] : ($metodo === 'POST' ? json_decode(file_get_contents('php://input'), true) : ['accion' => 'ver']);
 if (!is_array($d) || !is_string($d['accion'] ?? null)) $fallar(400, 'Datos no válidos');
 
 try {
@@ -45,9 +47,23 @@ try {
         case 'cambiar_clave':
             $super->cambiarClave($d['actual'] ?? null, $d['nueva'] ?? null);
             break;
+        case 'bases':
+            $responder(200, ['success' => true, 'data' => AltaTenant::bases($db)]);
+        case 'tablas':
+            $responder(200, ['success' => true, 'data' => AltaTenant::tablas($db, $d['base'] ?? null)]);
+        case 'importar':
+            $responder(201, ['success' => true, 'data' => ['base' => (new ImportarBase($db))->empezar($d['archivo'] ?? null, $d['bytes'] ?? null), 'parte' => ImportarBase::PARTE]]);
+        case 'importar_trozo':
+            (new ImportarBase($db))->subir($_GET['importar'], (int)($_GET['desde'] ?? 0), file_get_contents('php://input'));
+            break;
+        case 'importar_cargar':
+            (new ImportarBase($db))->cargar($d['base'] ?? null);
+            break;
+        case 'importar_estado':
+            $responder(200, ['success' => true, 'data' => ImportarBase::estado($d['base'] ?? null)]);
         case 'crear_tenant':
             $codigo = AltaTenant::desdeFormulario($db, $d);
-            $super->anotar('crear_tenant', $codigo, ['plantilla' => $d['plantilla'] ?? '', 'admin' => $d['admin']['username']]);
+            $super->anotar('crear_tenant', $codigo, ['plantilla' => $d['plantilla'] ?? '', 'origen' => array_diff_key($d['origen'] ?? [], ['tablas' => 1]), 'admin' => $d['admin']['username']]);
             $responder(201, ['success' => true, 'data' => ['codigo' => $codigo]]);
         case 'guardar_tenant':
             $super->guardarTenant($d);

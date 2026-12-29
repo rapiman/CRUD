@@ -523,7 +523,7 @@ class TableManager {
 			botonesHTML += `
 				<button type="button" 
 						class="btn ${claseBtn}" 
-						onclick="ejecutarAccion('${modulo}', '${accion.id}', ${row.id}, ${accion.confirmacion || false})" 
+						onclick="ejecutarAccion('${modulo}', '${accion.id}', ${panelInicio.escapar(JSON.stringify(row.id))}, ${accion.confirmacion || false})" 
 						title="${accion.nombre}"
 						data-bs-toggle="tooltip">
 					<i class="${accion.icono}"></i>

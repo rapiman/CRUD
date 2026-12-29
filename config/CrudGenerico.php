@@ -9,18 +9,23 @@ require_once __DIR__ . '/Importar.php';
  *   NULL                                consultas escritas en SQLQueries.php
  *   {}                                  todo con los SP genéricos
  *   {"crear": "sp_ventas_registrar"}    esa acción con un SP propio y el resto con los genéricos
+ * Si la tabla no se identifica con un id numerado, el módulo trae "llave" con sus columnas (cfg_sistema, clave sistema.llaves)
+ * y se usan los SP de sp_crud_llave.sql; el id de cada registro es un texto. Una llave vacía es una tabla que solo se consulta.
  */
 class CrudGenerico {
     private $db;
     private $modulo;
     private $modulos;
     private $propios;
+    private $llave; // null si tiene un id numerado; si no, sus columnas como arreglo de PostgreSQL
 
     public function __construct(PDO $db, $modulo, array $modulos, array $propios) {
         $this->db = $db;
         $this->modulo = $modulo;
         $this->modulos = $modulos;
         $this->propios = $propios;
+        $llave = $modulos[$modulo]['llave'] ?? null;
+        $this->llave = $llave === null ? null : '{' . implode(',', array_map(function ($c) { return '"' . addcslashes($c, '"\\') . '"'; }, $llave)) . '}';
         foreach ($propios as $sp) {
             if (!preg_match('/^[a-z_][a-z0-9_]*$/', $sp)) {
                 throw new Exception("Nombre de SP inválido en {$modulo}: {$sp}");
@@ -32,20 +37,21 @@ class CrudGenerico {
     public function listar() {
         $filas = isset($this->propios['listar'])
             ? $this->filas("SELECT to_jsonb(x) FROM {$this->propios['listar']}() x", [])
-            : $this->filas('SELECT sp_crud_listar(?, ?::jsonb)', [$this->modulo, $this->referencias()]);
-        $ocultas = Diseno::clavesOcultas($this->modulos[$this->modulo] ?? []);
-        return $ocultas ? array_map(function ($f) use ($ocultas) { return array_diff_key($f, $ocultas); }, $filas) : $filas;
+            : ($this->llave === null ? $this->filas('SELECT sp_crud_listar(?, ?::jsonb)', [$this->modulo, $this->referencias()])
+                : $this->filas('SELECT sp_crud_llave_listar(?, ?::text[], ?::jsonb)', [$this->modulo, $this->llave, $this->referencias()]));
+        return array_map(function ($f) { return Diseno::visible($f, $this->modulos[$this->modulo] ?? []); }, $filas);
     }
 
     public function obtener($id) {
         $registro = $this->leer($id);
-        return $registro ? array_diff_key($registro, Diseno::clavesOcultas($this->modulos[$this->modulo] ?? [])) : null;
+        return $registro ? Diseno::visible($registro, $this->modulos[$this->modulo] ?? []) : null;
     }
 
     private function leer($id) {
         $filas = isset($this->propios['obtener'])
             ? $this->filas("SELECT to_jsonb(x) FROM {$this->propios['obtener']}(?) x", [$id])
-            : $this->filas('SELECT sp_crud_obtener(?, ?, ?::jsonb)', [$this->modulo, $id, $this->referencias()]);
+            : ($this->llave === null ? $this->filas('SELECT sp_crud_obtener(?, ?, ?::jsonb)', [$this->modulo, $id, $this->referencias()])
+                : $this->filas('SELECT sp_crud_llave_listar(?, ?::text[], ?::jsonb, ?)', [$this->modulo, $this->llave, $this->referencias(), (string)$id]));
         return $filas[0] ?? null;
     }
 
@@ -58,10 +64,12 @@ class CrudGenerico {
         try {
             return $propio
                 ? $this->valor("SELECT {$propio}(?, ?::jsonb)", [$id, $datos])
-                : $this->valor('SELECT sp_crud_guardar(?, ?, ?::jsonb)', [$this->modulo, $id, $datos]);
+                : ($this->llave === null ? $this->valor('SELECT sp_crud_guardar(?, ?, ?::jsonb)', [$this->modulo, $id, $datos])
+                    : $this->valor('SELECT sp_crud_llave_guardar(?, ?::text[], ?, ?::jsonb)', [$this->modulo, $this->llave, $id, $datos]));
         } catch (PDOException $e) {
             $etiquetas = array_column($this->modulos[$this->modulo]['columnasFormulario'] ?? [], 'label', 'name');
             if ($e->getCode() === '23505' && preg_match('/"' . $this->modulo . '_([a-z0-9_]+)_key"/', $e->getMessage(), $m) && isset($etiquetas[$m[1]])) throw new InvalidArgumentException("{$etiquetas[$m[1]]}: ya lo tiene otro registro");
+            if ($e->getCode() === '23505' && $this->llave !== null) throw new InvalidArgumentException('Ya existe un registro con esos datos');
             throw $e;
         }
     }
@@ -101,7 +109,8 @@ class CrudGenerico {
     public function eliminar($id) {
         return isset($this->propios['eliminar'])
             ? $this->valor("SELECT {$this->propios['eliminar']}(?)", [$id])
-            : $this->valor('SELECT sp_crud_eliminar(?, ?)', [$this->modulo, $id]);
+            : ($this->llave === null ? $this->valor('SELECT sp_crud_eliminar(?, ?)', [$this->modulo, $id])
+                : $this->valor('SELECT sp_crud_llave_eliminar(?, ?::text[], ?)', [$this->modulo, $this->llave, $id]));
     }
 
     /** Lo que la persona no puede escribir por el diseño: al crear toma el valor por defecto, y un SP propio recibe el que ya tiene. */
@@ -166,7 +175,8 @@ class CrudGenerico {
             if (empty($c['options']['modulo'])) continue;
             $mostrar = $c['options']['campoNombre'] ?? 'nombre';
             $varios = $c['type'] === 'relation-mm';
-            $ref[] = ['campo' => $c['name'], 'tabla' => $c['options']['modulo'], 'mostrar' => $c['options']['mostrar'] ?? $mostrar, 'varios' => $varios,
+            $clave = $c['options']['campoId'] ?? 'id';
+            $ref[] = ($clave === 'id' ? [] : ['clave' => $clave]) + ['campo' => $c['name'], 'tabla' => $c['options']['modulo'], 'mostrar' => $c['options']['mostrar'] ?? $mostrar, 'varios' => $varios,
                 'como' => $varios ? $c['name'] : preg_replace('/_id$/', '', $c['name']) . '_' . $mostrar];
         }
         return json_encode($ref);

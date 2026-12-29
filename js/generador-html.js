@@ -1155,7 +1155,7 @@ class GeneradorHTML {
 			
 			botonesHTML += `
 				<button type="button" class="btn ${accion.clase}" 
-						onclick="ejecutarAccion('${modulo}', '${accion.id}', ${registro.id})"
+						onclick="ejecutarAccion('${modulo}', '${accion.id}', ${panelInicio.escapar(JSON.stringify(registro.id))})"
 						title="${accion.nombre}">
 					<i class="${accion.icono}"></i>
 				</button>

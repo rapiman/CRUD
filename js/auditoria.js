@@ -120,7 +120,8 @@ class Auditoria {
     fila(f, nombres, enOperacion) {
         const h = panelInicio.escapar, modulo = this.modulos()[f.modulo];
         const [accion, color] = AUDITORIA_ACCIONES[f.accion] || [f.accion, 'secondary'];
-        const que = !f.modulo ? '' : f.modulo === 'diseno' ? `Diseño de ${f.registro}` : f.registro_id ? `${f.modulo === 'roles' ? 'Rol' : f.modulo === 'acceso_ia' ? 'Token de IA' : modulo?.singular || f.modulo} ${f.registro ? `${f.registro} (#${f.registro_id})` : `#${f.registro_id}`}` : modulo?.plural || f.modulo;
+        const id = f.registro_llave ? configManager.nombreId(f.modulo, f.registro_llave) : `#${f.registro_id}`;
+        const que = !f.modulo ? '' : f.modulo === 'diseno' ? `Diseño de ${f.registro}` : f.registro_id || f.registro_llave ? `${f.modulo === 'roles' ? 'Rol' : f.modulo === 'acceso_ia' ? 'Token de IA' : modulo?.singular || f.modulo} ${f.registro ? `${f.registro} (${id})` : id}` : modulo?.plural || f.modulo;
         const d = f.detalle || {};
         const detalle = f.accion === 'exportar' ? `${d.filas} registros${d.busqueda ? `, con la búsqueda "${d.busqueda}"` : ''}${d.filtrado ? ', con un filtro' : ''}` : f.accion === 'importar' ? `${d.creados} creados y ${d.actualizados} actualizados${d.archivo ? `, del archivo ${d.archivo}` : ''}` : d.motivo || d.navegador || '';
         return `<article class="auditoria-fila">

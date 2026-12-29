@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS sis_auditoria (
   origen text NOT NULL,           -- pantalla o base de datos
   ip text
 );
+ALTER TABLE sis_auditoria ADD COLUMN IF NOT EXISTS registro_llave text; -- en vez de registro_id, si la tabla no se identifica con un id numerado (sp_crud_llave.sql)
+CREATE INDEX IF NOT EXISTS sis_auditoria_llave ON sis_auditoria (modulo, registro_llave, id) WHERE registro_llave IS NOT NULL;
 CREATE INDEX IF NOT EXISTS sis_auditoria_registro ON sis_auditoria (modulo, registro_id, id);
 CREATE INDEX IF NOT EXISTS sis_auditoria_operacion ON sis_auditoria (operacion_id);
 CREATE INDEX IF NOT EXISTS sis_auditoria_fecha ON sis_auditoria (fecha);
@@ -83,12 +85,14 @@ BEGIN
 END;
 $$;
 
--- Argumentos del trigger: módulo y, en las tablas de filas hijas, campo del módulo y columna que apunta al registro
+-- Argumentos del trigger: módulo y, en las tablas de filas hijas, campo del módulo y columna que apunta al registro.
+-- El cuarto, con los del medio vacíos, son las columnas de la llave si no es un id numerado
 CREATE OR REPLACE FUNCTION sis_auditoria_anotar()
 RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   v_modulo text := TG_ARGV[0];
-  v_campo text := TG_ARGV[1];
+  v_campo text := NULLIF(TG_ARGV[1], '');
+  v_llave text;
   v_viejo jsonb;
   v_nuevo jsonb;
   v_fila jsonb;
@@ -104,10 +108,14 @@ BEGIN
   -- En una fila hija, primero lo que se quita y después lo que se agrega: podrían ser de registros distintos
   FOREACH v_fila IN ARRAY CASE WHEN v_campo IS NULL THEN ARRAY[COALESCE(v_nuevo, v_viejo)] ELSE ARRAY[v_viejo, v_nuevo] END LOOP
     CONTINUE WHEN v_fila IS NULL;
-    v_id := (v_fila->>CASE WHEN v_campo IS NULL THEN 'id' ELSE TG_ARGV[2] END)::bigint;
+    IF TG_ARGV[3] IS NULL THEN
+      v_id := (v_fila->>CASE WHEN v_campo IS NULL THEN 'id' ELSE TG_ARGV[2] END)::bigint;
+    ELSE
+      v_llave := sp_llave_texto(v_fila, TG_ARGV[3]::text[]);
+    END IF;
     a := NULL;
     SELECT * INTO a FROM sis_auditoria
-      WHERE operacion_id = txid_current() AND fecha = now() AND modulo = v_modulo AND registro_id = v_id
+      WHERE operacion_id = txid_current() AND fecha = now() AND modulo = v_modulo AND (registro_id = v_id OR registro_llave = v_llave)
         AND accion IN ('crear', 'modificar', 'eliminar');
     a.antes := COALESCE(a.antes, '{}');
     a.despues := COALESCE(a.despues, '{}');
@@ -156,8 +164,8 @@ BEGIN
     END IF;
 
     IF a.id IS NULL THEN
-      INSERT INTO sis_auditoria (accion, modulo, registro_id, registro, antes, despues)
-        SELECT a.accion, v_modulo, v_id, a.registro, a.antes, a.despues WHERE a.antes <> '{}' OR a.despues <> '{}';
+      INSERT INTO sis_auditoria (accion, modulo, registro_id, registro_llave, registro, antes, despues)
+        SELECT a.accion, v_modulo, v_id, v_llave, a.registro, a.antes, a.despues WHERE a.antes <> '{}' OR a.despues <> '{}';
     ELSIF a.antes = '{}' AND a.despues = '{}' THEN
       DELETE FROM sis_auditoria WHERE id = a.id;
     ELSE
@@ -175,6 +183,14 @@ BEGIN
   EXECUTE format('CREATE TRIGGER sis_auditoria AFTER INSERT OR UPDATE OR DELETE ON %I FOR EACH ROW EXECUTE FUNCTION sis_auditoria_anotar(%s)',
     p_tabla, CASE WHEN p_campo IS NULL THEN quote_literal(p_modulo)
       ELSE concat_ws(', ', quote_literal(p_modulo), quote_literal(p_campo), quote_literal(p_modulo || '_id')) END);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION sp_auditoria_activar_llave(p_tabla text, p_llave text[])
+RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  EXECUTE format('DROP TRIGGER IF EXISTS sis_auditoria ON %I', p_tabla);
+  EXECUTE format('CREATE TRIGGER sis_auditoria AFTER INSERT OR UPDATE OR DELETE ON %I FOR EACH ROW EXECUTE FUNCTION sis_auditoria_anotar(%1$L, '''', '''', %L)', p_tabla, p_llave::text);
 END;
 $$;
 
@@ -201,6 +217,7 @@ RETURNS SETOF jsonb LANGUAGE sql STABLE AS $$
   WHERE (p_modulos IS NULL OR s.modulo = ANY (p_modulos))
     AND (p_filtro->>'modulo' IS NULL OR s.modulo = p_filtro->>'modulo')
     AND (p_filtro->>'registro_id' IS NULL OR s.registro_id = (p_filtro->>'registro_id')::bigint)
+    AND (p_filtro->>'registro_llave' IS NULL OR s.registro_llave = p_filtro->>'registro_llave')
     AND (p_filtro->>'operacion_id' IS NULL OR s.operacion_id = (p_filtro->>'operacion_id')::bigint)
     AND (p_filtro->>'accion' IS NULL OR s.accion = p_filtro->>'accion')
     AND (p_filtro->>'usuario' IS NULL OR s.usuario = p_filtro->>'usuario')

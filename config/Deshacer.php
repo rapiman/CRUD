@@ -15,6 +15,7 @@ class Deshacer {
     private $tenantId;
     private $codigo;
     private $padre;
+    private $conLlave = false;
 
     /** $padre: si $codigo son las filas de un campo, el módulo que lo tiene. */
     public function __construct(PDO $config, $tenantId, $codigo, $padre = null) {
@@ -42,6 +43,7 @@ class Deshacer {
 
     /** Cómo está todo antes de un cambio. $clave: el campo que va a cambiar, si ya existe. */
     public function foto(array $sistema, ?PDO $datos = null, $clave = null) {
+        $this->conLlave = isset($sistema['modulos'][$this->codigo]['llave']);
         $foto = ['formulario' => $this->consultar('formulario')->fetchColumn(), 'listado' => $this->consultar('listado')->fetchColumn(),
             'orden' => $this->consultar('orden')->fetchColumn(), 'ficha' => $this->ficha($sistema), 'diseno' => Diseno::guardados($this->config, $this->tenantId)[$this->codigo] ?? null];
         if (is_string($clave) && in_array($clave, array_column($sistema['modulos'][$this->codigo]['columnasFormulario'] ?? [], 'name'), true)
@@ -49,7 +51,7 @@ class Deshacer {
             $foto['clave'] = $clave;
             $foto['columna'] = $columna;
             $foto['restricciones'] = $this->enDatos($datos, 'restricciones', $clave)->fetchAll(PDO::FETCH_ASSOC);
-            $foto['antes'] = $this->valores($datos, $clave);
+            $foto['antes'] = $this->conLlave ? null : $this->valores($datos, $clave);
         }
         return $foto;
     }
@@ -58,6 +60,7 @@ class Deshacer {
     public function guardar($usuarioId, $accion, $descripcion, array $foto, array $sistema, ?PDO $datos, $clave, array $mas = []) {
         $this->config->exec(SQLQueries::deshacer()['tabla']);
         $this->consultar('olvidar');
+        if ($this->conLlave) return; // sin un id numerado no hay cómo saber qué dato tenía cada registro
         if ($this->padre !== null) $mas['filas'] = $this->codigo;
         $d = ['accion' => $accion, 'ahora' => $clave, 'fichaDespues' => $this->ficha($sistema), 'version' => Diseno::guardados($this->config, $this->tenantId)[$this->codigo]['version'] ?? 0] + $mas + $foto;
         if (in_array($accion, ['tipo', 'a_lista', 'codigo'], true)) {

@@ -9,6 +9,10 @@
  *   php herramientas/crear_tenant.php definicion.json --agregar    agrega al tenant existente los módulos y campos que falten
  *
  * La clave del primer usuario se pide por teclado (o en la variable CLAVE_ADMIN).
+ * "origen" crea el tenant sobre las tablas de otra base de este servidor (config/EsquemaBase.php arma los módulos):
+ *   {"modo": "directa"} usa tenant.base como está y solo le agrega los SP genéricos, sin panel, avisos ni auditoría; {"modo": "copia", "base": "otra", "datos": true} la copia antes a tenant.base.
+ *   "soloConsulta" son los módulos que nadie cambia desde aquí. Un módulo lleva "llave" si su tabla no tiene un id numerado: las columnas que identifican
+ *   a cada registro, o ninguna. Un campo que apunta a él lleva en "clave" la columna a la que apunta (sql/sp_crud_llave.sql).
  * También lo usa la pantalla del superadmin, por config/AltaTenant.php: ahí la definición y la clave no salen de un archivo ni del teclado.
  * Las credenciales de PostgreSQL salen de config/db.local.php.
  * Ejemplo de definición: herramientas/ejemplos/veterinaria.json
@@ -42,6 +46,7 @@ require_once __DIR__ . '/../config/Panel.php';
 require_once __DIR__ . '/../config/Avisos.php';
 require_once __DIR__ . '/../config/Archivos.php';
 require_once __DIR__ . '/../config/Campos.php';
+require_once __DIR__ . '/../config/CopiaBase.php';
 
 const IDENTIFICADOR = '/^[a-z][a-z0-9_]{0,39}$/';
 const ACCIONES = Permisos::ACCIONES;
@@ -52,6 +57,7 @@ const MODULOS_USUARIOS = ['usuarios', 'perfil_usuario', 'roles'];
 // acción que admite un SP propio => parámetros que recibe
 const PARAMETROS_SP = ['listar' => '', 'obtener' => 'integer', 'crear' => 'integer,jsonb',
     'actualizar' => 'integer,jsonb', 'eliminar' => 'integer'];
+const SP_LLAVE = __DIR__ . '/sql/sp_crud_llave.sql';
 const SP_GENERICOS = [__DIR__ . '/sql/sp_crud.sql', __DIR__ . '/sql/sp_panel.sql', __DIR__ . '/sql/sp_avisos.sql'];
 const SP_AUDITORIA = __DIR__ . '/sql/sp_auditoria.sql';
 const SP_ARCHIVOS = __DIR__ . '/sql/sp_archivos.sql';
@@ -88,7 +94,7 @@ function normalizarCampo(array $c) {
     return $c;
 }
 
-function revisarCampo(array $c, $lugar, array $modulos, array $reservadas, $esHijo, array &$errores) {
+function revisarCampo(array $c, $lugar, array $modulos, array $reservadas, $esHijo, array &$errores, $conOrigen = false) {
     $nombre = $c['nombre'] ?? '';
     $lugar .= '.' . ($nombre ?: '(sin nombre)');
     if (!preg_match(IDENTIFICADOR, $nombre)) {
@@ -122,7 +128,10 @@ function revisarCampo(array $c, $lugar, array $modulos, array $reservadas, $esHi
             } elseif (!in_array($c['mostrar'] ?? 'nombre', array_column($destino['campos'], 'nombre'), true)) {
                 $errores[] = "$lugar: '{$c['modulo']}' no tiene el campo '" . ($c['mostrar'] ?? 'nombre') . "'; indicar uno en 'mostrar'";
             }
-            if ($c['tipo'] === 'select' && !preg_match('/_id$/', $nombre)) {
+            if (isset($c['clave']) && ($destino['llave'] ?? null) !== [$c['clave']]) {
+                $errores[] = "$lugar: 'clave' es la columna de la llave de '{$c['modulo']}'";
+            }
+            if ($c['tipo'] === 'select' && !$conOrigen && !preg_match('/_id$/', $nombre)) {
                 $errores[] = "$lugar: un select de otro módulo debe terminar en _id";
             }
         } elseif (!is_array($c['opciones']) || !$c['opciones']) {
@@ -151,9 +160,12 @@ function leerDefinicion($archivo, array $reservadas) {
         $errores[] = 'tenant.nombre: falta';
     }
     $t['base'] = $t['base'] ?? strtolower($t['codigo'] ?? '');
-    if (!preg_match(IDENTIFICADOR, $t['base'])) {
+    // Una base que ya existe puede tener otro nombre, como mi-base
+    if (!preg_match(($def['origen']['modo'] ?? '') === 'directa' ? '/^[\w-]{1,63}$/D' : IDENTIFICADOR, $t['base'])) {
         $errores[] = 'tenant.base: nombre de base de datos inválido';
     }
+
+    $origen = isset($def['origen']) ? revisarOrigen($def['origen'], $t['base'], $def['modulos'] ?? [], $errores) : null;
 
     $modulos = $def['modulos'] ?? [];
     if (!$modulos) {
@@ -165,6 +177,7 @@ function leerDefinicion($archivo, array $reservadas) {
 
     $codigos = array_keys($modulos);
     foreach ($modulos as $codigo => $m) {
+        if (!$origen && isset($m['llave'])) $errores[] = "modulos.$codigo.llave: solo con 'origen'; las tablas que crea este script llevan un id numerado";
         if (!preg_match(IDENTIFICADOR, $codigo)) {
             $errores[] = "modulos.$codigo: el código solo admite minúsculas sin tilde, números y guion bajo";
         } elseif (in_array($codigo, $reservadas, true)) {
@@ -190,7 +203,7 @@ function leerDefinicion($archivo, array $reservadas) {
             $errores[] = "modulos.$codigo: hay campos repetidos";
         }
         foreach ($m['campos'] as $c) {
-            revisarCampo($c, "modulos.$codigo", $modulos, $reservadas, false, $errores);
+            revisarCampo($c, "modulos.$codigo", $modulos, $reservadas, false, $errores, $origen !== null);
             if (in_array($c['nombre'] ?? '', CAMPOS_EXCLUIDOS[$codigo] ?? [], true)) {
                 $errores[] = "modulos.$codigo.{$c['nombre']}: la pantalla no envía ese campo al editar; elegir otro nombre";
             }
@@ -324,8 +337,26 @@ function leerDefinicion($archivo, array $reservadas) {
             }
         }
     }
-    return ['tenant' => $t, 'modulos' => ordenarModulos($modulos), 'roles' => $roles,
+    return ['tenant' => $t, 'origen' => $origen, 'modulos' => $origen ? $modulos : ordenarModulos($modulos), 'roles' => $roles,
         'menu' => $menu, 'usuario' => $u, 'sql' => $sqlPropio, 'panel' => $panel, 'avisos' => $porAvisar, 'auditoria' => $auditoria, 'api' => $def['api'] ?? null, 'advertencias' => array_unique($avisos)];
+}
+
+/** De qué base salen las tablas, que ya existen: por eso sus módulos llevan solo campos con columna, y no se crea ninguna. */
+function revisarOrigen($o, $base, array $modulos, array &$errores) {
+    $modo = is_array($o) ? $o['modo'] ?? '' : '';
+    if (!in_array($modo, ['directa', 'copia', 'importada'], true) || ($modo === 'importada' && !(class_exists('AltaTenant', false) && AltaTenant::$usuario))) {
+        $errores[] = "origen.modo: puede ser directa o copia"; // importada, solo desde la pantalla del superadmin
+        return null;
+    }
+    $o += ['base' => $base, 'datos' => true, 'soloConsulta' => []];
+    if (!is_string($o['base']) || ($o['base'] === $base) !== ($modo === 'directa')) $errores[] = $modo === 'directa' ? 'origen: directa usa la misma base de tenant.base' : 'origen.base: falta la base que se copia, distinta de tenant.base';
+    if (array_diff($o['soloConsulta'], array_keys($modulos))) $errores[] = 'origen.soloConsulta: lleva módulos de la definición';
+    foreach ($modulos as $codigo => $m) {
+        if (isset($m['estados']) || conArchivos($m['ficha'] ?? null)) $errores[] = "modulos.$codigo: con 'origen' no lleva estados ni archivos";
+        if (array_intersect(array_column($m['campos'] ?? [], 'tipo'), ['hijos', 'varios'])) $errores[] = "modulos.$codigo: con 'origen' no lleva campos hijos ni varios";
+        if (isset($m['llave']) && !$m['llave'] && !in_array($codigo, $o['soloConsulta'], true)) $errores[] = "modulos.$codigo: sin llave va en origen.soloConsulta";
+    }
+    return $o;
 }
 
 /** Revisa el panel y le agrega lo que necesita para calcular: la tabla de cada nombre y las opciones de cada lista. */
@@ -764,6 +795,10 @@ function sqlAuditoria($auditoria, array $modulos) {
     if ($auditoria === null) return '';
     $sql = $auditoria ? file_get_contents(SP_AUDITORIA) . "\n" : '';
     foreach ($modulos as $codigo => $m) {
+        if (isset($m['llave'])) {
+            if ($m['llave']) $sql .= $auditoria ? "SELECT sp_auditoria_activar_llave('$codigo', ARRAY['" . implode("', '", array_map(function ($c) { return str_replace("'", "''", $c); }, $m['llave'])) . "']);\n" : "DROP TRIGGER IF EXISTS sis_auditoria ON $codigo;\n";
+            continue;
+        }
         $tablas = [$codigo => "'$codigo'"];
         foreach ($m['campos'] as $c) {
             if (!esColumna($c)) $tablas["{$codigo}_{$c['nombre']}"] = "'$codigo', '{$c['nombre']}'";
@@ -858,23 +893,25 @@ class Configuracion {
         return $stmt->fetchColumn() ?: null;
     }
 
-    public function sistema(array $t) {
+    public function sistema(array $t, $origen = null) {
         $corto = $t['nombreCorto'] ?? substr($t['codigo'], 0, 3);
         $claves = [
             'tenant.codigo' => $t['codigo'], 'tenant.nombre' => $t['nombre'],
             'tenant.tipo_aislamiento' => 'DEDICATED', 'tenant.activo' => 'true',
             'tenant.data_db_host' => DB_HOST, 'tenant.data_db_port' => DB_PORT,
-            'tenant.data_db_name' => $t['base'], 'tenant.data_db_user' => DB_USER,
-            'tenant.data_db_password' => DB_PASS,
+            'tenant.data_db_name' => $t['base'], 'tenant.data_db_user' => usuarioDeDatos()[0],
+            'tenant.data_db_password' => usuarioDeDatos()[1],
             'sistema.nombre' => $t['nombre'], 'sistema.version' => '1.0',
             'sistema.moduloInicial' => $t['moduloInicial'],
-            'sistema.basePropia' => 'true', // la base la crea este script: se pueden agregar campos desde el diseño (config/Campos.php)
+            // La base la crea este script: se pueden agregar campos desde el diseño (config/Campos.php). Si es de otro sistema, no
+            'sistema.basePropia' => ($origen['modo'] ?? '') === 'directa' ? 'false' : 'true',
             'branding.nombre' => $t['nombre'], 'branding.nombreCorto' => $corto,
             'branding.logo' => $t['logo'] ?? 'bi bi-building', 'branding.slogan' => $t['slogan'] ?? '',
             'notificaciones.posicion' => 'top-right', 'notificaciones.duracion' => '5000',
             'notificaciones.maxVisible' => '3', 'notificaciones.animacion' => 'fade',
             'ui.layout.footer.mostrar' => 'true', 'ui.layout.footer.fijo' => 'false',
         ];
+        if (!empty($origen['soloConsulta'])) $claves['sistema.soloConsulta'] = json_encode(array_values($origen['soloConsulta']));
         foreach ($t['colores'] ?? [] as $nombre => $valor) {
             $claves["branding.colores.$nombre"] = $valor;
         }
@@ -1020,7 +1057,7 @@ class Configuracion {
                 $opciones = ['tabla' => "{$codigo}_{$c['nombre']}", 'campoFK' => "{$codigo}_id",
                     'moduloHijo' => "{$codigo}_{$c['nombre']}"];
             } elseif (isset($c['modulo'])) {
-                $opciones = ['modulo' => $c['modulo'], 'campoId' => 'id', 'campoNombre' => $c['mostrar'] ?? 'nombre'];
+                $opciones = ['modulo' => $c['modulo'], 'campoId' => $c['clave'] ?? 'id', 'campoNombre' => $c['mostrar'] ?? 'nombre'] + (isset($c['clave']) ? ['llave' => true] : []);
                 if ($tipo === 'varios') {
                     $tipo = 'relation-mm';
                     $opciones += ['nombreSingular' => $c['singular'] ?? $c['etiqueta'], 'nombrePlural' => $c['etiqueta']];
@@ -1029,7 +1066,7 @@ class Configuracion {
                 // "Texto" o {"value": "...", "text": "..."}
                 $opciones = array_map(function ($o) { return is_array($o) ? $o : ['value' => $o, 'text' => $o]; }, $c['opciones']);
             }
-            $validaciones = array_intersect_key($c, array_flip(['min', 'max', 'step', 'accept', 'maxSize']));
+            $validaciones = array_intersect_key($c, array_flip(['min', 'max', 'step', 'accept', 'maxSize', 'maxLength']));
             if ($tipo === 'number' && !isset($validaciones['step'])) $validaciones['step'] = 'any';
             $defecto = $c['defecto'] ?? null;
             $this->insertarUOrdenar('cfg_modulo_columnas_formulario', ['modulo_id' => $moduloId, 'nombre' => $c['nombre']], [
@@ -1073,7 +1110,7 @@ class Configuracion {
             else $this->db->prepare("UPDATE cfg_modulo_columnas_formulario SET tipo = 'select' WHERE id = ? AND tipo = 'solo_lectura'")->execute([$campo]); // otro tipo es el que se eligió en el diseño
         }
 
-        $columnas = [['id', 'ID', 80, 'center', true]];
+        $columnas = isset($m['llave']) ? [] : [['id', 'ID', 80, 'center', true]];
         foreach ($m['campos'] as $c) {
             if (!$c['lista']) continue;
             $campo = $c['tipo'] === 'select' && isset($c['modulo']) ? columnaMostrada($c) : $c['nombre'];
@@ -1149,8 +1186,13 @@ class Configuracion {
 // Ejecución
 // ---------------------------------------------------------------------------
 
+/** Una base importada trabaja con su propio usuario (config/ImportarBase.php) */
+function usuarioDeDatos() {
+    return class_exists('AltaTenant', false) && AltaTenant::$usuario ? AltaTenant::$usuario : [DB_USER, DB_PASS];
+}
+
 function conectarA($base) {
-    $db = new PDO(sprintf('pgsql:host=%s;port=%s;dbname=%s', DB_HOST, DB_PORT, $base), DB_USER, DB_PASS);
+    $db = new PDO(sprintf('pgsql:host=%s;port=%s;dbname=%s', DB_HOST, DB_PORT, $base), ...usuarioDeDatos());
     $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     return $db;
 }
@@ -1168,6 +1210,12 @@ function ponerSecuenciasAlDia(PDO $db) {
             (SELECT COALESCE(max(id), 1) AS mayor FROM $tabla) m,
             (SELECT last_value AS ultimo FROM {$tabla}_id_seq) u");
     }
+}
+
+/** Deja solo la estructura de una base importada */
+function vaciar(PDO $datos) {
+    $tablas = $datos->query("SELECT string_agg(format('%I.%I', schemaname, tablename), ', ') FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')")->fetchColumn();
+    if ($tablas) $datos->exec("TRUNCATE $tablas RESTART IDENTITY CASCADE");
 }
 
 function pedirClave() {
@@ -1218,7 +1266,16 @@ if ($agregar && $existente['base'] !== $t['base']) {
 if (!$agregar && $existente) {
     fallar(["El tenant {$t['codigo']} ya existe; para agregarle lo que falte se usa --agregar"]);
 }
-if (!$agregar && $hayBase) {
+$origen = $def['origen'];
+if ($agregar && $origen) fallar(["'origen' es solo para crear el tenant"]);
+$directa = $origen && $origen['modo'] === 'directa';
+$importada = $origen && $origen['modo'] === 'importada';
+if ($directa && !$hayBase) fallar(["No existe la base de datos '{$t['base']}'"]);
+if ($origen && !$directa) {
+    $stmt->execute([$origen['base']]);
+    if (!$stmt->fetchColumn()) fallar(["No existe la base de datos '{$origen['base']}'"]);
+}
+if (!$agregar && $hayBase && !$directa) {
     fallar(["Ya existe una base de datos llamada '{$t['base']}'; indicar otra en tenant.base"]);
 }
 
@@ -1245,7 +1302,7 @@ foreach ($def['modulos'] as $codigo => $m) {
         fallar(["modulos.$codigo: la base {$t['base']} ya tiene una tabla con ese nombre; elegir otro"]);
     }
     $pendientes[$codigo] = $m;
-    $sqlDelModulo = sqlModulo($codigo, $m, $columnasDe);
+    $sqlDelModulo = $origen ? '' : sqlModulo($codigo, $m, $columnasDe);
     $sql .= $sqlDelModulo === '' ? '' : "$sqlDelModulo\n";
     if ($estado === 'no') {
         $nuevos[$codigo] = true;
@@ -1309,15 +1366,24 @@ if (!$escribir) {
 }
 
 $hash = $agregar ? null : password_hash(pedirClave(), PASSWORD_DEFAULT);
-$baseCreada = false;
+$baseCreada = $baseRenombrada = false;
 try {
     if (!$agregar) {
-        $config->exec("CREATE DATABASE {$t['base']}");
-        $baseCreada = true;
+        if ($importada) {
+            ImportarBase::renombrar($config, $origen['base'], $t['base']);
+            $baseRenombrada = true;
+            AltaTenant::$usuario[0] = $t['base'];
+        } elseif (!$directa) {
+            $config->exec("CREATE DATABASE {$t['base']}" . ($origen ? ' TEMPLATE template0' : ''));
+            $baseCreada = true;
+        }
+        if ($origen && $origen['modo'] === 'copia') CopiaBase::copiar($origen['base'], $t['base'], $origen['datos']);
         $datos = conectarA($t['base']);
     }
     $datos->beginTransaction();
-    $datos->exec($sql . implode("\n", array_map('file_get_contents', SP_GENERICOS)) . "\n" . $def['sql'] . "\n" . sqlAuditoria($def['auditoria'], $pendientes) . sqlArchivos($pendientes) . sqlEstados($pendientes));
+    if ($importada && !$origen['datos']) vaciar($datos);
+    if ($directa) $datos->exec("SET LOCAL lock_timeout = '5s'"); // la usa otro sistema: no se lo deja esperando
+    $datos->exec($sql . implode("\n", array_map('file_get_contents', array_merge($directa ? [SP_GENERICOS[0]] : SP_GENERICOS, $origen ? [SP_LLAVE] : []))) . "\n" . $def['sql'] . "\n" . sqlAuditoria($def['auditoria'], $pendientes) . sqlArchivos($pendientes) . ($origen ? '' : sqlEstados($pendientes)));
     if ($faltan = spFaltantes($datos, $pendientes)) {
         throw new Exception(implode("\n  - ", $faltan));
     }
@@ -1333,7 +1399,7 @@ try {
     ponerSecuenciasAlDia($config);
     $c = new Configuracion($config, $id);
     if (!$agregar) {
-        $c->sistema($t);
+        $c->sistema($t, $origen);
         $c->menuDeUsuario();
         $c->modulosDeUsuarios();
         $c->usuario($def['usuario'], $hash, $c->rol('ADMIN', 'Administrador', 'Acceso total', true));
@@ -1350,6 +1416,7 @@ try {
     $c->api($def['api']);
     $c->porModulo('calendario', 'sistema.calendarios', $pendientes);
     $c->porModulo('estados', 'sistema.estados', $pendientes);
+    $c->porModulo('llave', 'sistema.llaves', $pendientes);
     $c->porModulo('ficha', 'sistema.fichas', $pendientes, true); // sin esta clave, el tenant usa la ventana
 
     $datos->commit();
@@ -1358,6 +1425,7 @@ try {
     if ($config->inTransaction()) $config->rollBack();
     if ($datos && $datos->inTransaction()) $datos->rollBack();
     $datos = null;
+    if ($baseRenombrada) ImportarBase::renombrar($config, $t['base'], $origen['base']); // para intentarlo de nuevo sin volver a subirla
     if ($baseCreada) $config->exec("DROP DATABASE {$t['base']}"); // la creó esta misma ejecución y quedó sin uso
     if (class_exists('AltaTenant', false)) throw $e; // la pantalla no muestra los errores de la base
     fallar([$e->getMessage()]);
