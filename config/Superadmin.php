@@ -44,6 +44,10 @@ class Superadmin {
         return false;
     }
 
+    public function existe($nombre) {
+        return (bool)$this->consultar('por_nombre', ['username' => $nombre])->fetchColumn();
+    }
+
     /** Devuelve el token, o los segundos que faltan para volver a intentar, o null si los datos no son correctos. */
     public function ingresar($nombre, $clave) {
         $intento = ['tenant_id' => self::INTENTOS, 'username' => $nombre, 'ip' => Sesion::ip()];

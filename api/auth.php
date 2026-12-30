@@ -10,6 +10,7 @@ include_once '../config/TenantConnectionManager.php';
 include_once '../config/SQLQueries.php';
 include_once '../config/Sesion.php';
 include_once '../config/Auditoria.php';
+include_once '../config/Superadmin.php';
 
 class AuthAPI {
     const LARGO_MINIMO_PASSWORD = 8;
@@ -117,6 +118,21 @@ class AuthAPI {
             $usuario = $stmt->fetch(PDO::FETCH_ASSOC);
 
             if (!$usuario) {
+                // El superadmin ingresa por la misma pantalla. Su sesión es otra y no sirve en el tenant
+                $super = new Superadmin($this->db);
+                if ($super->existe(trim($data['username']))) {
+                    $r = $super->ingresar(trim($data['username']), $data['password']);
+                    if (is_string($r)) {
+                        $this->db->prepare($queries['intento_correcto'])->execute($intento);
+                        $this->sendResponse(200, 'Login exitoso', ['superadmin' => $r]);
+                    } elseif (is_int($r)) {
+                        header("Retry-After: $r");
+                        $this->sendResponse(429, 'Demasiados intentos. Hay que esperar ' . (int)ceil($r / 60) . ' min');
+                    } else {
+                        $this->sendResponse(401, 'Usuario o contraseña incorrectos');
+                    }
+                    return;
+                }
                 password_hash('nadie', PASSWORD_DEFAULT); // demora lo mismo que con un usuario que existe
                 $this->sendResponse(401, 'Usuario o contraseña incorrectos');
                 return;

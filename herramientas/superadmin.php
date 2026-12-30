@@ -1,6 +1,6 @@
 <?php
 /**
- * Crea la cuenta de un superadmin o, si ya existe, le cambia la clave, cierra sus sesiones y anula sus tokens de la API. Con ella se entra a superadmin.html.
+ * Crea la cuenta de un superadmin o, si ya existe, le cambia la clave, cierra sus sesiones y anula sus tokens de la API. Con ella se ingresa por la pantalla de siempre, en la dirección de cualquier tenant o con el código de la empresa vacío.
  *   php herramientas/superadmin.php nombre
  * La clave se pide por teclado (o en la variable CLAVE_SUPERADMIN). Antes hay que cargar herramientas/sql/superadmin.sql en configuraciones_db.
  */

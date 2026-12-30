@@ -46,6 +46,12 @@ class CargadorScripts {
             // 1. Cargar auth.js primero
             await this.cargarScript(this.scriptsConfig.scripts[0]);
             console.log('✅ Auth cargado');
+
+            // Con el código de la empresa vacío ingresa el superadmin
+            if (new URLSearchParams(window.location.search).get('tenant') === '') {
+                this.ingresoSinEmpresa();
+                return;
+            }
             
             // 2. Cargar config-loader.js
             await this.cargarScript(this.scriptsConfig.scripts[1]);
@@ -262,6 +268,28 @@ class CargadorScripts {
 		console.log('✅ Aplicación iniciada correctamente');
 	}
 
+    ingresoSinEmpresa() {
+        if (sessionStorage.getItem('superadmin_token')) {
+            window.location.replace('superadmin.html');
+            return;
+        }
+        window.TENANT_CODE = '';
+        document.title = 'Administración de tenants';
+        const lugar = document.getElementById('login-container');
+        lugar.querySelector('.login-header i').className = 'bi bi-buildings';
+        lugar.querySelector('.login-header h3').textContent = document.title;
+        lugar.querySelector('.login-header p').textContent = '';
+        lugar.querySelector('.login-remember').classList.add('d-none');
+        document.getElementById('linkOlvide').outerHTML = '<a href="index.html">Ingresar a una empresa</a>';
+        if (window.location.hash === '#vencio') {
+            const aviso = document.getElementById('mensajeError');
+            aviso.textContent = 'La sesión venció. Hay que ingresar de nuevo.';
+            aviso.classList.remove('d-none');
+        }
+        this.mostrarLogin();
+        document.getElementById('username').focus();
+    }
+
     // Falta el tenant o no existe: se pide el código. La lista no se publica.
     pedirTenant(mensaje) {
         document.title = 'Ingresar';
@@ -277,7 +305,8 @@ class CargadorScripts {
                     <form action="index.html">
                         <div class="login-form-group">
                             <label class="login-form-label" for="codigoTenant">Código de la empresa</label>
-                            <input type="text" class="login-input" id="codigoTenant" name="tenant" required maxlength="50" autocomplete="organization">
+                            <input type="text" class="login-input" id="codigoTenant" name="tenant" maxlength="50" autocomplete="organization" aria-describedby="codigoTenantPista">
+                            <div class="form-text" id="codigoTenantPista">Para administrar los tenants, dejarlo vacío.</div>
                         </div>
                         <button type="submit" class="login-btn">Continuar</button>
                     </form>

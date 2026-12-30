@@ -7,7 +7,7 @@ class SuperadminPantalla {
     constructor(lugar) {
         this.lugar = lugar;
         this.clave = 'superadmin_token';
-        this.token ? this.abrir() : this.pedirIngreso();
+        this.token ? this.abrir() : this.irAlIngreso();
     }
 
     get token() { return sessionStorage.getItem(this.clave); }
@@ -24,40 +24,15 @@ class SuperadminPantalla {
         } catch {
             throw new Error('No se pudo conectar. Hay que intentar de nuevo');
         }
-        if (respuesta.status === 401 && accion !== 'ingresar') {
-            sessionStorage.removeItem(this.clave);
-            this.cerrarVentana();
-            this.pedirIngreso('La sesión venció. Hay que ingresar de nuevo.');
-        }
+        if (respuesta.status === 401) this.irAlIngreso(true);
         if (!r.success) throw new Error(r.message);
         return r.data;
     }
 
-    pedirIngreso(mensaje = '') {
-        this.lugar.innerHTML = `<div class="login-page"><div class="login-card">
-            <div class="login-header"><i class="bi bi-buildings"></i><h3>Administración de tenants</h3></div>
-            <div class="login-body"><form>
-                <div class="login-form-group"><label class="login-form-label" for="super-usuario"><i class="bi bi-person"></i>Usuario</label>
-                    <input class="login-input" id="super-usuario" name="username" autocomplete="username" required maxlength="50"></div>
-                <div class="login-form-group"><label class="login-form-label" for="super-clave"><i class="bi bi-lock"></i>Contraseña</label>
-                    <input class="login-input" id="super-clave" name="password" type="password" autocomplete="current-password" required></div>
-                <div class="login-error ${mensaje ? '' : 'd-none'}" role="alert">${h(mensaje)}</div>
-                <button class="login-btn"><i class="bi bi-box-arrow-in-right"></i> Ingresar</button>
-            </form></div></div></div>`;
-        const form = this.lugar.querySelector('form'), error = form.querySelector('.login-error'), boton = form.querySelector('button');
-        form.elements.username.focus();
-        form.onsubmit = async e => {
-            e.preventDefault();
-            boton.disabled = true;
-            try {
-                sessionStorage.setItem(this.clave, (await this.llamar('ingresar', Object.fromEntries(new FormData(form)))).token);
-                this.abrir();
-            } catch (x) {
-                error.textContent = x.message;
-                error.classList.remove('d-none');
-                boton.disabled = false;
-            }
-        };
+    /** Se ingresa por la pantalla de siempre, con el código de la empresa vacío o por la de cualquier tenant. */
+    irAlIngreso(vencio = false) {
+        sessionStorage.removeItem(this.clave);
+        window.location.replace('index.html?tenant=' + (vencio ? '#vencio' : ''));
     }
 
     async abrir(aviso = '') {
@@ -65,7 +40,7 @@ class SuperadminPantalla {
             this.datos = await this.llamar();
             this.dibujar(aviso);
         } catch (error) {
-            if (!this.token) return; // ya se pidió ingresar
+            if (!this.token) return; // ya va al ingreso
             this.fallo(error, () => this.abrir());
         }
     }
@@ -111,8 +86,7 @@ class SuperadminPantalla {
 
     async salir() {
         await this.llamar('salir').catch(() => {});
-        sessionStorage.removeItem(this.clave);
-        this.pedirIngreso();
+        this.irAlIngreso();
     }
 
     // ---- Ventanas

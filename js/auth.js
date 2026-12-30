@@ -100,8 +100,9 @@ class Auth {
         const password = document.getElementById('password').value;
         const recordar = document.getElementById('recordar').checked;
 
-        // cfg: VALIDAR QUE EXISTE TENANT ANTES DE CONTINUAR
-        if (!window.TENANT_CODE) {
+        // cfg: VALIDAR QUE EXISTE TENANT ANTES DE CONTINUAR. Vacío (?tenant=) es el ingreso del superadmin, que no pertenece a ninguno
+        const sinEmpresa = window.TENANT_CODE === '';
+        if (!window.TENANT_CODE && !sinEmpresa) {
             mensajeError.innerHTML = `
                 <strong>Error de configuración</strong><br>
                 No se ha especificado el tenant. Agregue <code>?tenant=CODIGO</code> a la URL
@@ -115,9 +116,12 @@ class Auth {
         mensajeError.classList.add('d-none');
 
         try {
-            const result = await this.llamar('login', { username, password, recordar });
+            const result = sinEmpresa ? await this.ingresarSuperadmin(username, password) : await this.llamar('login', { username, password, recordar });
 
-            if (result.success && result.token) {
+            if (result.superadmin) {
+                sessionStorage.setItem('superadmin_token', result.superadmin);
+                window.location.href = 'superadmin.html';
+            } else if (result.success && result.token) {
                 this.guardarSesion(result.usuario, recordar, result.token);
 				
                 // Con la sesión, el servidor entrega la configuración completa
@@ -134,6 +138,12 @@ class Auth {
             btnLogin.disabled = false;
             btnLogin.innerHTML = '<i class="bi bi-box-arrow-in-right"></i> Iniciar Sesión';
         }
+    }
+
+    async ingresarSuperadmin(username, password) {
+        const respuesta = await fetch('api/superadmin.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accion: 'ingresar', username, password }) });
+        const { message, data } = await respuesta.json();
+        return { message, superadmin: data?.token };
     }
 
     guardarSesion(usuario, recordar, token) {
