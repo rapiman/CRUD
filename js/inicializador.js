@@ -1,3 +1,6 @@
+// La versión con que index.html pide este archivo vale para todos los que carga
+const VERSION_SCRIPTS = new URL(document.currentScript.src).search;
+
 class CargadorScripts {
     constructor() {
         this.scriptsConfig = {
@@ -88,7 +91,7 @@ class CargadorScripts {
         return new Promise((resolve, reject) => {
             const script = document.createElement('script');
             // 2026-12-21: versión en la URL para que el navegador no use scripts viejos de su caché
-            script.src = src + (src.includes('?') ? '&' : '?') + 'v=20261228a';
+            script.src = src + VERSION_SCRIPTS;
             script.async = false;
             
             const timeout = setTimeout(() => {

@@ -111,6 +111,7 @@ class ModalManager {
     async abrirModalCrear(modulo) {
         this.currentModulo = modulo;
         this.currentId = null;
+        this.estado = {};
         
         console.log('🆕 Abriendo modal crear para módulo:', modulo);
         
@@ -146,6 +147,7 @@ class ModalManager {
 	async abrirModalEditar(modulo, id) {
 		this.currentModulo = modulo;
 		this.currentId = id;
+		this.estado = {};
 		
 		console.log('✏️ Abriendo modal editar para módulo:', modulo, 'ID:', id);
 		
@@ -175,6 +177,7 @@ class ModalManager {
 					
 					if (respuesta.success && respuesta.data) {
 						registro = respuesta.data;
+						this.estado.version = respuesta.version;
 						console.log('✅ Registro obtenido directamente por ID');
 					}
 				} catch (e) {
@@ -819,9 +822,8 @@ class ModalManager {
 			`;
 			botonGuardar.disabled = true;
 			
-			let resultado;
 			if (this.currentId) {
-				resultado = await this.api.actualizar(this.currentModulo, this.currentId, formData);
+				if (await this.api.guardar(this.currentModulo, this.currentId, formData, this.estado) === null) return;
 				mostrarNotificacion('Registro actualizado correctamente', 'success');
 				
 				// ⭐ SI ES PERFIL_USUARIO, ACTUALIZAR DATOS EN LOCALSTORAGE
@@ -861,7 +863,7 @@ class ModalManager {
 					}
 				}
 			} else {
-				resultado = await this.api.crear(this.currentModulo, formData);
+				if (await this.api.guardar(this.currentModulo, null, formData, this.estado) === null) return;
 				mostrarNotificacion('Registro creado correctamente', 'success');
 			}
 			

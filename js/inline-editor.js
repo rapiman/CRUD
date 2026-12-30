@@ -179,6 +179,7 @@ class InlineEditor {
                     {
                         field: campoConfig.field,
                         value: nuevoValor,
+                        previo: valorOriginal ?? null, // si otra persona lo cambió, el servidor no lo reemplaza
 						isNumeric: campoConfig.tipo_editor === 'number'
                     }
                 );
@@ -204,6 +205,7 @@ class InlineEditor {
                 mostrarNotificacion(`Error: ${panelInicio.escapar(error.message)}`, 'error');
                 $cell.html(contenidoOriginal);
                 this.editingCell = null;
+                if (error.respuesta?.error === 'REGISTRO_CAMBIADO') $(`#${tableId}`).bootstrapTable('refresh');
             }
         };
         

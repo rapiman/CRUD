@@ -46,6 +46,9 @@ Opcional:
 - Datos inventados para ver el panel con contenido: `psql -v ON_ERROR_STOP=1 -1 -d veterinaria -f herramientas/ejemplos/veterinaria_datos.sql`
 - Archivos adjuntos: crear `/var/lib/crud-archivos`, del usuario del servidor web y con permisos 750.
 - Avisos por correo: instalar `herramientas/systemd/crud-avisos.service` y `crud-avisos.timer`, ajustando la ruta.
+- Respaldo diario de las bases y los archivos: `herramientas/respaldo.php`, que se programa con `crud-respaldo.service`, `crud-respaldo.timer` y `crud-respaldo-aviso.service`, de `herramientas/systemd`, ajustando la ruta. Quedan en `/var/backups/crud` y se conservan 14 días. Con `RESPALDO_CORREO` en `config/mail.local.php` llega un correo si falla.
+- Aviso por correo de los errores internos: `crud-errores.service` y `crud-errores.timer`, con el mismo correo.
+- Actualizar una instalación anterior: cargar `herramientas/sql/sp_crud.sql` y `herramientas/sql/sis_envios.sql` en la base de cada tenant, con el usuario `crud`.
 - API para IA: con `"api": true` en el archivo del tenant, un administrador crea los tokens en Administración, Acceso de IA. Debe usarse con HTTPS. `GET api/v1.php` con el encabezado `Authorization: Bearer` entrega la guía de rutas. Para quitarla, `"api": false`.
 - Superadmin: `php herramientas/superadmin.php nombre` crea una cuenta aparte, con la clave por teclado. Con ella se ingresa en `superadmin.html` para crear tenants y administrar a sus usuarios ADMIN. El mismo comando cambia la clave. En su menú, Acceso por API crea los tokens para hacer lo mismo desde un programa: `GET api/superadmin-v1.php` con el encabezado `Authorization: Bearer` entrega la guía de rutas. Al actualizar una instalación, volver a cargar `herramientas/sql/superadmin.sql`. Debe usarse con HTTPS.
 

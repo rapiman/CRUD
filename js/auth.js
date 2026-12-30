@@ -66,8 +66,9 @@ class Auth {
     // Headers para llamar a la API con la sesión actual
     headersSesion(extra = {}) {
         const headers = { ...extra, 'X-Tenant-Code': window.TENANT_CODE };
-        const token = this.obtenerSesion()?.token;
+        const sesion = this.obtenerSesion(), token = sesion?.token;
         if (token) {
+            this.ultima = { id: sesion.id, username: sesion.username, recordar: !!localStorage.getItem(this.getSessionKey()) };
             headers['X-Session-Token'] = token;
         }
         return headers;
@@ -249,15 +250,64 @@ class Auth {
         }
     }
 
-    // La API respondió 401: la sesión venció o fue cerrada en otro lado
+    // La API respondió 401: la sesión venció o fue cerrada en otro lado. Pide la clave ahí mismo, sin perder lo que esté escrito.
+    // Varias llamadas a la vez comparten la pregunta. Entrega true si se puede seguir.
     manejarSesionInvalida() {
-        if (this._manejandoInvalida) return;
-        this._manejandoInvalida = true;
+        return this.renovando ??= this.renovarSesion().finally(() => { this.renovando = null; });
+    }
+
+    async renovarSesion() {
+        const abierta = this.ultima && !document.getElementById('app-container')?.classList.contains('d-none');
+        // Pudo renovarse mientras esta llamada iba en camino, o en otra ventana
+        if (abierta && this.obtenerSesion()?.id === this.ultima.id && (await this.llamar('verificar').catch(() => null))?.success) return true;
+        if (abierta && await this.pedirClave()) return true;
         this.limpiarSesion();
-        if (typeof window.sistemaNotificaciones !== 'undefined') {
-            window.sistemaNotificaciones.mostrar('Su sesión venció. Inicie sesión nuevamente.', 'warning', 4000);
-        }
-        setTimeout(() => window.location.reload(), 1500);
+        window.location.reload();
+        return false;
+    }
+
+    pedirClave() {
+        const { username, recordar } = this.ultima;
+        const ventana = document.createElement('dialog');
+        ventana.className = 'sesion-vencida';
+        ventana.setAttribute('aria-labelledby', 'sesion-vencida-titulo');
+        ventana.innerHTML = `<form>
+                <h5 id="sesion-vencida-titulo">La sesión venció</h5>
+                <p>Lo que está escrito en la pantalla sigue ahí. Para continuar, escribir la contraseña de <strong></strong>.</p>
+                <input type="text" name="username" autocomplete="username" hidden>
+                <input type="password" name="password" class="form-control" autocomplete="current-password" aria-label="Contraseña" required autofocus>
+                <div class="text-danger mt-2" role="alert"></div>
+                <div class="d-flex justify-content-end gap-2 mt-3">
+                    <button type="button" class="btn btn-outline-secondary">Salir</button>
+                    <button type="submit" class="btn btn-primary">Continuar</button>
+                </div>
+            </form>`;
+        ventana.querySelector('strong').textContent = ventana.querySelector('[name=username]').value = username;
+        const [clave, aviso, salir, continuar] = ['[name=password]', '[role=alert]', '[type=button]', '[type=submit]'].map(s => ventana.querySelector(s));
+        document.body.append(ventana);
+        ventana.showModal();
+        return new Promise(resolve => {
+            const cerrar = ok => { ventana.remove(); resolve(ok); };
+            ventana.addEventListener('cancel', e => e.preventDefault()); // con Escape se perdería lo escrito
+            salir.onclick = () => cerrar(false);
+            ventana.querySelector('form').onsubmit = async e => {
+                e.preventDefault();
+                continuar.disabled = true;
+                aviso.textContent = '';
+                try {
+                    const r = await this.llamar('login', { username, password: clave.value, recordar });
+                    if (r.success && r.token) {
+                        this.guardarSesion(r.usuario, recordar, r.token);
+                        return cerrar(true);
+                    }
+                    aviso.textContent = r.message || 'Contraseña incorrecta';
+                } catch (error) {
+                    aviso.textContent = 'No hay conexión con el servidor. Probar de nuevo';
+                }
+                continuar.disabled = false;
+                clave.select();
+            };
+        });
     }
     
     // cfg: Método centralizado para limpiar sesión del tenant actual

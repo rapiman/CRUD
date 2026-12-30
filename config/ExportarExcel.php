@@ -9,8 +9,9 @@ class ExportarExcel {
     // Posición de cada formato en styles.xml
     const E_TITULO = 1, E_FECHA = 2, E_FECHA_HORA = 3, E_MILES = 4, E_MILES_DECIMAL = 5, E_TEXTO = 6, E_HORA = 7, E_DECIMALES = 8; // 1, 3 y 4 decimales
 
-    /** Envía el archivo. Devuelve false, sin enviar nada, si no queda ninguna columna. */
-    public static function enviar(array $modulo, array $filas, $pedidas) {
+    /** Envía el archivo. Devuelve false, sin enviar nada, si no queda ninguna columna. $filas: un arreglo, o una función que cada vez las entrega desde la primera. */
+    public static function enviar(array $modulo, $filas, $pedidas) {
+        if (is_array($filas)) $filas = function () use ($filas) { return $filas; };
         $columnas = self::columnas($modulo, $filas, $pedidas);
         if (!$columnas) return false;
         self::descargar(self::archivo($modulo['plural'] ?? 'Listado', $columnas, $filas));
@@ -25,7 +26,7 @@ class ExportarExcel {
         echo $archivo;
     }
 
-    private static function columnas(array $modulo, array $filas, $pedidas) {
+    private static function columnas(array $modulo, callable $filas, $pedidas) {
         $titulos = array_column($modulo['columnasTablas'] ?? [], 'title', 'field');
         unset($titulos['operate']);
         $campos = $pedidas === null ? array_keys($titulos) : array_unique(explode(',', $pedidas));
@@ -41,7 +42,7 @@ class ExportarExcel {
     }
 
     /** Las mismas reglas que aplicarFormateadores() en app.js. */
-    private static function tipo($campo, $formulario, array $filas) {
+    private static function tipo($campo, $formulario, callable $filas) {
         if (in_array($campo, ['activo', 'activa', 'es_activo'], true)) return 'estado';
         if ($formulario === 'checkbox' || in_array($campo, ['tiene_iva', 'es_principal', 'requiere_cliente', 'requiere_referencia'], true)) return 'si_no';
         if ($campo === 'created_at' || in_array($formulario, ['date', 'datetime', 'datetime-local'], true)) return 'fecha';
@@ -51,7 +52,7 @@ class ExportarExcel {
 
         // Columna que no está en el formulario: se decide por sus valores, todos juntos
         $tipo = null;
-        foreach ($filas as $fila) {
+        foreach ($filas() as $fila) {
             $v = $fila[$campo] ?? null;
             if ($v === null || $v === '') continue;
             if (!is_string($v)) $este = 'numero'; // los sí/no se reconocen al escribir la celda
@@ -115,21 +116,21 @@ class ExportarExcel {
         return $s;
     }
 
-    private static function archivo($nombre, array $columnas, array $filas) {
+    private static function archivo($nombre, array $columnas, callable $filas) {
         $anchos = array_fill(0, count($columnas), 8);
-        $cuerpo = '';
-        $agregar = function ($n, array $celdas) use (&$cuerpo, &$anchos) {
-            $cuerpo .= "<row r=\"$n\">";
+        $cuerpo = tmpfile(); // un listado largo no cabe en la memoria
+        $agregar = function ($n, array $celdas) use ($cuerpo, &$anchos) {
+            $xml = "<row r=\"$n\">";
             foreach ($celdas as $i => $c) {
                 if ($c === null) continue;
                 $anchos[$i] = max($anchos[$i], min($c[2], 60));
-                $cuerpo .= '<c r="' . self::letra($i) . $n . '"' . $c[1] . '>' . $c[0] . '</c>';
+                $xml .= '<c r="' . self::letra($i) . $n . '"' . $c[1] . '>' . $c[0] . '</c>';
             }
-            $cuerpo .= '</row>';
+            fwrite($cuerpo, $xml . '</row>');
         };
         $agregar(1, array_map(function ($c) { return self::texto($c['titulo'], self::E_TITULO); }, $columnas));
         $n = 1;
-        foreach ($filas as $fila) {
+        foreach ($filas() as $fila) {
             $agregar(++$n, array_map(function ($c) use ($fila) { return self::celda($fila[$c['campo']] ?? null, $c['tipo'], $c['formato']); }, $columnas));
         }
 
@@ -138,11 +139,11 @@ class ExportarExcel {
             $cols .= '<col min="' . ($i + 1) . '" max="' . ($i + 1) . "\" width=\"$ancho\" customWidth=\"1\"/>";
         }
         $rango = 'A1:' . self::letra(count($columnas) - 1) . $n;
-        return self::libro([$nombre => "<sheetViews><sheetView workbookViewId=\"0\"><pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/></sheetView></sheetViews>"
-            . "<cols>$cols</cols><sheetData>$cuerpo</sheetData><autoFilter ref=\"$rango\"/>"]);
+        return self::libro([$nombre => ["<sheetViews><sheetView workbookViewId=\"0\"><pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/></sheetView></sheetViews>"
+            . "<cols>$cols</cols><sheetData>", $cuerpo, "</sheetData><autoFilter ref=\"$rango\"/>"]]);
     }
 
-    /** Arma el .xlsx. $hojas: [nombre => contenido de worksheet]; solo la primera queda a la vista. */
+    /** Arma el .xlsx. $hojas: [nombre => contenido de worksheet, un texto o sus partes: textos y archivos abiertos]; solo la primera queda a la vista. */
     public static function libro(array $hojas) {
         $xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' . "\n";
         $main = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
@@ -158,7 +159,7 @@ class ExportarExcel {
             $tipos .= "<Override PartName=\"/xl/worksheets/sheet$n.xml\" ContentType=\"$hoja.worksheet+xml\"/>";
             $enLibro .= '<sheet name="' . self::xml($nombre) . "\" sheetId=\"$n\"" . ($n > 1 ? ' state="hidden"' : '') . " r:id=\"rId$n\"/>";
             $relaciones .= "<Relationship Id=\"rId$n\" Type=\"$rel/worksheet\" Target=\"worksheets/sheet$n.xml\"/>";
-            $archivos["xl/worksheets/sheet$n.xml"] = "$xml<worksheet $main>$contenido</worksheet>";
+            $archivos["xl/worksheets/sheet$n.xml"] = array_merge(["$xml<worksheet $main>"], (array)$contenido, ['</worksheet>']);
         }
         $n++;
 
@@ -188,8 +189,21 @@ class ExportarExcel {
         $indice = '';
         $fecha = ((int)date('Y') - 1980) << 25 | (int)date('n') << 21 | (int)date('j') << 16 | (int)date('G') << 11 | (int)date('i') << 5;
         foreach ($archivos as $nombre => $contenido) {
-            $comprimido = gzdeflate($contenido, 6);
-            $comun = pack('vvvVVVVvv', 20, 0x0800, 8, $fecha, crc32($contenido), strlen($comprimido), strlen($contenido), strlen($nombre), 0);
+            $zlib = deflate_init(ZLIB_ENCODING_RAW, ['level' => 6]);
+            $crc = hash_init('crc32b');
+            $comprimido = '';
+            $largo = 0;
+            $agregar = function ($texto) use ($zlib, $crc, &$comprimido, &$largo) {
+                hash_update($crc, $texto);
+                $largo += strlen($texto);
+                $comprimido .= deflate_add($zlib, $texto, ZLIB_NO_FLUSH);
+            };
+            foreach ((array)$contenido as $parte) {
+                if (is_string($parte)) $agregar($parte);
+                else for (rewind($parte); !feof($parte);) $agregar((string)fread($parte, 1 << 18));
+            }
+            $comprimido .= deflate_add($zlib, '', ZLIB_FINISH);
+            $comun = pack('vvvVVVVvv', 20, 0x0800, 8, $fecha, hexdec(hash_final($crc)), strlen($comprimido), $largo, strlen($nombre), 0);
             $indice .= pack('Vv', 0x02014b50, 20) . $comun . pack('vvvVV', 0, 0, 0, 0, strlen($datos)) . $nombre;
             $datos .= pack('V', 0x04034b50) . $comun . $nombre . $comprimido;
         }

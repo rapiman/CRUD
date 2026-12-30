@@ -209,7 +209,7 @@ class PanelInicio {
                 .bindPopup(ventana).addTo(grupo);
         });
         mapa.addLayer(grupo);
-        mapa.fitBounds(m.puntos.map(p => [p.lat, p.lng]), { padding: [30, 30], maxZoom: 15 });
+        mapa.fitBounds(m.puntos.map(p => [p.lat, p.lng]), { padding: [30, 30], maxZoom: 15, animate: false }); // animado, falla si se sale del panel antes de que termine
     }
 
     crearMapa(elemento) {

@@ -19,6 +19,7 @@ include_once '../config/ExportarExcel.php';
 include_once '../config/Filtros.php';
 include_once '../config/Auditoria.php';
 include_once '../config/Importar.php';
+Errores::alDetenerse();
 
 // Mapeo de métodos HTTP a acciones de permisos
 $MAPEO_ACCIONES = [
@@ -195,6 +196,15 @@ class ApiRouter {
         }
         
         try {
+            $this->dataDb->beginTransaction();
+            if (array_key_exists('previo', $input)) {
+                $registro = $this->filaPropia(true);
+                if ($registro && array_key_exists($field, $registro) && !Validar::igual($registro[$field], $input['previo'])) {
+                    $this->dataDb->rollBack();
+                    $this->sendResponse(409, 'Otra persona cambió ese dato mientras tanto. No se guardó nada', ['error' => 'REGISTRO_CAMBIADO']);
+                    return;
+                }
+            }
             $queries = SQLQueries::inline_update();
             $stmt = $this->dataDb->prepare($queries['ejecutar']);
             
@@ -210,6 +220,7 @@ class ApiRouter {
             
             $stmt->execute();
             $result = $stmt->fetch(PDO::FETCH_ASSOC);
+            $this->dataDb->commit();
             if (isset($result['success'])) {
                 $this->sendResponse(200, 'Campo actualizado correctamente', [
                     'field' => $field,
@@ -220,6 +231,7 @@ class ApiRouter {
             }
             
         } catch (PDOException $e) {
+            if ($this->dataDb->inTransaction()) $this->dataDb->rollBack();
             error_log("Error inline update: " . $e->getMessage());
             $this->responderErrorGuardado('Error actualizando campo: ', $e);
         }
@@ -272,7 +284,7 @@ class ApiRouter {
         
         try {
             if (in_array($this->method, ['POST', 'PUT', 'PATCH', 'DELETE'], true)) {
-                Auditoria::contexto($this->configDb, $this->dataDb, $this->tenant_id, obtenerUsuarioActual($this->configDb, $this->tenant_id)['id']);
+                Auditoria::contexto($this->configDb, $this->dataDb, $this->tenant_id, obtenerUsuarioActual($this->configDb, $this->tenant_id)['id'] ?? null);
             }
             switch ($this->method) {
                 case 'GET':
@@ -296,7 +308,7 @@ class ApiRouter {
                 default:
                     $this->sendResponse(405, 'Método no permitido');
             }
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             $this->sendResponse(500, 'Error: ' . Errores::mensaje($e));
         }
     }
@@ -330,13 +342,7 @@ class ApiRouter {
         }
         
         try {
-            if ($this->generico) {
-                $data = $this->generico->listar();
-            } else {
-                $stmt = $this->dataDb->prepare($queriesModule['listar']);
-                $stmt->execute();
-                $data = $this->sinOcultos($this->completarUsuarios($stmt->fetchAll(PDO::FETCH_ASSOC)));
-            }
+            $listado = $this->generico ? $this->generico->listado() : $this->listadoConConsulta($queriesModule['listar']);
 
             // Listado abierto desde el panel de inicio o la campana: solo los registros de ese bloque o aviso
             if (isset($_GET['panel']) || isset($_GET['aviso'])) {
@@ -352,8 +358,7 @@ class ApiRouter {
                     $this->sendResponse(403, 'Ese listado no está disponible');
                     return;
                 }
-                $ids = array_flip($ids);
-                $data = array_values(array_filter($data, function ($fila) use ($ids) { return isset($ids[$fila['id']]); }));
+                $listado->conIds($ids);
             }
 
             // Pestaña de la ficha: solo los registros que apuntan a otro, por ejemplo las citas de una mascota
@@ -368,16 +373,17 @@ class ApiRouter {
                     $this->sendResponse(400, 'Relación no válida');
                     return;
                 }
-                $data = array_values(array_filter($data, function ($fila) use ($campo, $padre, $deTexto) { return $deTexto ? (string)($fila[$campo] ?? '') === $padre : (int)($fila[$campo] ?? 0) === $padre; }));
+                if ($listado->tiene($campo)) $listado->donde("{$listado->texto($campo)} = {$listado->valor((string)$padre)}");
+                else $listado->ninguna();
             }
 
             // Vista de calendario: solo los registros de los días que se muestran ("hasta" no se incluye)
             if (isset($_GET['campoFecha'], $_GET['desde'], $_GET['hasta'])) {
-                list($campo, $desde, $hasta) = [(string)$_GET['campoFecha'], (string)$_GET['desde'], (string)$_GET['hasta']];
-                $data = array_values(array_filter($data, function ($fila) use ($campo, $desde, $hasta) {
-                    $dia = substr((string)($fila[$campo] ?? ''), 0, 10);
-                    return $dia >= $desde && $dia < $hasta;
-                }));
+                $campo = (string)$_GET['campoFecha'];
+                if ($listado->tiene($campo)) {
+                    $dia = "left({$listado->texto($campo)}, 10) COLLATE \"C\"";
+                    $listado->donde("$dia >= {$listado->valor((string)$_GET['desde'])} AND $dia < {$listado->valor((string)$_GET['hasta'])}");
+                } else $listado->ninguna();
             }
 
             // Filtros elegidos en la pantalla; "valores" pide lo que se puede elegir en un campo de tipo lista
@@ -386,7 +392,7 @@ class ApiRouter {
                 if (isset($_GET['valores'])) {
                     $campo = $campos[(string)$_GET['valores']] ?? null;
                     if (!$campo) $this->sendResponse(400, 'Ese campo no está en el listado');
-                    else $this->sendResponse(200, 'Valores del campo', ['data' => Filtros::valores($data, $campo)]);
+                    else $this->sendResponse(200, 'Valores del campo', ['data' => Filtros::valores($listado, $campo)]);
                     return;
                 }
                 try {
@@ -400,7 +406,7 @@ class ApiRouter {
                             return;
                         }
                     }
-                    $data = Filtros::aplicar($data, $condiciones, $campos);
+                    Filtros::aplicar($listado, $condiciones, $campos);
                 } catch (InvalidArgumentException $e) {
                     $this->sendResponse(400, $e->getMessage());
                     return;
@@ -411,63 +417,28 @@ class ApiRouter {
             $limit = max(1, (int)($_GET['limit'] ?? 10));
             $offset = isset($_GET['offset']) ? (int)$_GET['offset'] : 0;
             $search = isset($_GET['search']) ? trim($_GET['search']) : '';
-            $sort = isset($_GET['sort']) ? $_GET['sort'] : 'id';
-            $order = isset($_GET['order']) ? strtoupper($_GET['order']) : 'ASC';
-            
-            if (!empty($search)) {
-                $data = array_filter($data, function($item) use ($search) {
-                    foreach ($item as $value) {
-                        // Los genéricos devuelven los números como número, no como texto
-                        if ((is_string($value) || ($this->generico && (is_int($value) || is_float($value)))) && stripos((string)$value, $search) !== false) {
-                            return true;
-                        }
-                    }
-                    return false;
-                });
-                $data = array_values($data);
-            }
-            
-            if (!empty($sort) && count($data) > 0) {
-                usort($data, function($a, $b) use ($sort, $order) {
-                    if (!isset($a[$sort]) || !isset($b[$sort])) return 0;
-                    
-                    $valueA = $a[$sort];
-                    $valueB = $b[$sort];
-                    
-                    if ($valueA === null && $valueB === null) return 0;
-                    if ($valueA === null) return ($order === 'ASC') ? 1 : -1;
-                    if ($valueB === null) return ($order === 'ASC') ? -1 : 1;
-                    
-                    if (is_numeric($valueA) && is_numeric($valueB)) {
-                        $comparison = $valueA <=> $valueB;
-                    } else {
-                        $comparison = strcasecmp($valueA, $valueB);
-                    }
-                    
-                    return ($order === 'DESC') ? -$comparison : $comparison;
-                });
-            }
-            
+            if ($search !== '') $listado->buscar($search);
+            $listado->ordenar((string)($_GET['sort'] ?? 'id'), strtoupper((string)($_GET['order'] ?? '')) === 'DESC');
+
             // Mismo listado que en pantalla, con su búsqueda, filtro y orden, pero completo
             if (isset($_GET['exportar'])) {
                 $sesion = Permisos::exigir($this->configDb, $this->tenant_id, $this->module, 'exportar');
                 Auditoria::registrar($this->configDb, $this->dataDb, $this->tenant_id, $sesion['usuario_id'], ['accion' => 'exportar', 'modulo' => $moduleKey,
-                    'detalle' => ['filas' => count($data), 'busqueda' => $search, 'filtrado' => isset($_GET['filtro']) || isset($_GET['panel']) || isset($_GET['aviso'])]]);
-                if (!ExportarExcel::enviar($this->moduloConfig[$this->module], $data, $_GET['columnas'] ?? null)) {
+                    'detalle' => ['filas' => $listado->total(), 'busqueda' => $search, 'filtrado' => isset($_GET['filtro']) || isset($_GET['panel']) || isset($_GET['aviso'])]]);
+                set_time_limit(120);
+                if (!ExportarExcel::enviar($this->moduloConfig[$this->module], function () use ($listado) { return $listado->filas(); }, $_GET['columnas'] ?? null)) {
                     $this->sendResponse(400, 'No hay columnas para exportar');
                 }
                 return;
             }
 
-            $total = count($data);
+            $total = $listado->total();
             if ($offset > 0) {
                 $page = floor($offset / $limit) + 1;
             }
-            
-            $paginated_data = array_slice($data, $offset, $limit);
 
             $this->sendResponse(200, 'Datos obtenidos', [
-                'data' => $paginated_data,
+                'data' => $this->completarUsuarios($listado->pagina($offset, $limit)),
                 'total' => $total,
                 'page' => $page,
                 'limit' => $limit,
@@ -486,11 +457,12 @@ class ApiRouter {
         $queriesModule = $this->getQueriesForModule($moduleKey);
         
         try {
+            $version = ['version' => $this->version()]; // antes de leer: un cambio en el medio se nota al guardar
             // Verificar si existe el método 'obtener' en las queries del módulo
             if ($this->generico) {
                 $data = $this->generico->obtener($this->id);
                 if ($data) {
-                    $this->sendResponse(200, 'Registro obtenido', ['data' => $data]);
+                    $this->sendResponse(200, 'Registro obtenido', ['data' => $data] + $version);
                 } else {
                     $this->sendResponse(404, 'Registro no encontrado');
                 }
@@ -506,7 +478,7 @@ class ApiRouter {
                     $data = $this->sinOcultos([$data])[0];
                     $this->sendResponse(200, 'Registro obtenido', [
                         'data' => $data
-                    ]);
+                    ] + $version);
                 } else {
                     $this->sendResponse(404, 'Registro no encontrado');
                 }
@@ -535,7 +507,7 @@ class ApiRouter {
                 if ($data) {
                     $this->sendResponse(200, 'Registro obtenido', [
                         'data' => $data
-                    ]);
+                    ] + $version);
                 } else {
                     $this->sendResponse(404, 'Registro no encontrado');
                 }
@@ -547,26 +519,114 @@ class ApiRouter {
         }
     }
 
+    /** El de un módulo con su consulta en SQLQueries.php. */
+    private function listadoConConsulta($consulta) {
+        $listado = Listado::deConsulta($this->dataDb, $consulta, false);
+        $columnas = array_column($this->moduloConfig[$this->module]['columnasTablas'] ?? [], 'field');
+        if (in_array('usuario_nombre', $columnas, true) && $listado->tiene('usuario_id')) $listado->traducir('usuario_nombre', 'usuario_id', $this->nombresUsuarios());
+        return $listado->visibles(function ($f) { return $this->sinOcultos([$f])[0]; });
+    }
+
+    private function nombresUsuarios() {
+        $stmt = $this->configDb->prepare(SQLQueries::usuarios()['nombres']);
+        $stmt->execute(['tenant_id' => $this->tenant_id]);
+        return $stmt->fetchAll(PDO::FETCH_KEY_PAIR);
+    }
+
     /** Los usuarios están en configuraciones_db: usuario_nombre se completa aquí y no en el SP. */
     private function completarUsuarios(array $filas) {
         $columnas = array_column($this->moduloConfig[$this->module]['columnasTablas'] ?? [], 'field');
         if (!$filas || !in_array('usuario_nombre', $columnas, true) || !array_key_exists('usuario_id', $filas[0])) {
             return $filas;
         }
-        $stmt = $this->configDb->prepare(SQLQueries::usuarios()['nombres']);
-        $stmt->execute(['tenant_id' => $this->tenant_id]);
-        $nombres = $stmt->fetchAll(PDO::FETCH_KEY_PAIR);
+        $nombres = $this->nombresUsuarios();
         foreach ($filas as &$fila) {
             $fila['usuario_nombre'] = $nombres[$fila['usuario_id']] ?? null;
         }
         return $filas;
     }
 
+    /** El registro tal como está en su tabla, o null. Con $bloquear nadie más lo cambia hasta terminar la transacción. */
+    private function filaPropia($bloquear = false) {
+        $tabla = str_replace('-', '_', $this->module);
+        if ($this->conLlave($this->module)) {
+            if ($bloquear) $this->dataDb->prepare('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))')->execute(["$tabla/{$this->id}"]);
+            return $this->generico->obtener($this->id);
+        }
+        $stmt = $this->dataDb->prepare("SELECT 1 FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid WHERE c.oid = to_regclass(quote_ident(?)) AND relkind IN ('r', 'p') AND attname = 'id' AND NOT attisdropped");
+        $stmt->execute([$tabla]);
+        if (!$stmt->fetchColumn()) return null;
+        $stmt = $this->dataDb->prepare("SELECT to_jsonb(t) FROM \"$tabla\" t WHERE id = ?" . ($bloquear ? ' FOR UPDATE' : ''));
+        $stmt->execute([$this->id]);
+        $fila = $stmt->fetchColumn();
+        return $fila ? json_decode($fila, true) : null;
+    }
+
+    /** Resume lo que muestra el formulario del registro, con sus filas: si cambia, otra persona lo guardó. Null si el módulo no permite saberlo. */
+    private function version($bloquear = false) {
+        $registro = $this->filaPropia($bloquear);
+        if (!$registro) return null;
+        $partes = [];
+        foreach ($this->moduloConfig[$this->module]['columnasFormulario'] ?? [] as $c) {
+            $nombre = $c['name'];
+            if ($c['type'] === 'relation-mm') {
+                $partes[$nombre] = $this->relacionadosMM($nombre, $this->id);
+            } elseif ($c['type'] === 'relation-1n') {
+                $stmt = $this->configDb->prepare(SQLQueries::relaciones_1n()['obtener_config']);
+                $stmt->execute(['tenant_id' => $this->tenant_id, 'modulo_padre' => $this->module, 'campo_formulario' => $nombre]);
+                if (!$r = $stmt->fetch(PDO::FETCH_ASSOC)) continue;
+                // Las filas se guardan todas de nuevo, así que su id cambia aunque digan lo mismo
+                $stmt = $this->dataDb->prepare("SELECT to_jsonb(t) - '{id,created_at,updated_at}'::text[] FROM {$r['tabla_hija']} t WHERE {$r['campo_fk']} = ? ORDER BY {$r['order_by']}");
+                $stmt->execute([$this->id]);
+                $partes[$nombre] = $stmt->fetchAll(PDO::FETCH_COLUMN);
+            } elseif (array_key_exists($nombre, $registro)) {
+                $partes[$nombre] = $registro[$nombre];
+            }
+        }
+        return md5(json_encode($partes));
+    }
+
+    /** Dentro de la transacción: true si otra persona guardó el registro desde que se abrió, y ya se respondió. Quien no manda la versión, como la API, no se revisa. */
+    private function cambiado() {
+        $abierta = $_GET['version'] ?? '';
+        if (!is_string($abierta) || $abierta === '') return false;
+        $actual = $this->version(true);
+        if ($actual === null || $actual === $abierta) return false;
+        $this->dataDb->rollBack();
+        $this->sendResponse(409, 'Otra persona cambió este registro mientras estaba abierto. No se guardó nada', ['error' => 'REGISTRO_CAMBIADO', 'version' => $actual]);
+        return true;
+    }
+
+    /** Dentro de la transacción: true si este formulario ya se guardó en un intento anterior, y ya se respondió (herramientas/sql/sis_envios.sql). */
+    private function repetido(array $datos) {
+        $clave = $_GET['envio'] ?? '';
+        if (!is_string($clave) || !preg_match('/^[a-f0-9]{32}$/D', $clave) || !$this->dataDb->query("SELECT to_regclass('sis_envios')")->fetchColumn()) return false;
+        $this->dataDb->exec("DELETE FROM sis_envios WHERE creado < now() - interval '2 days'");
+        $stmt = $this->dataDb->prepare('INSERT INTO sis_envios (clave, modulo, contenido) VALUES (?, ?, ?) ON CONFLICT DO NOTHING');
+        $stmt->execute([$clave, $this->module, md5(json_encode($datos))]); // si el otro intento va en camino, espera a que termine
+        if ($stmt->rowCount()) return false;
+        $stmt = $this->dataDb->prepare('SELECT registro, contenido = ? AS igual FROM sis_envios WHERE clave = ? AND modulo = ?');
+        $stmt->execute([md5(json_encode($datos)), $clave, $this->module]);
+        $antes = $stmt->fetch(PDO::FETCH_ASSOC);
+        $this->dataDb->rollBack();
+        if (!$antes) $this->sendResponse(400, 'Envío no válido');
+        elseif ($antes['igual']) $this->sendResponse(201, ucfirst($this->module) . ' creado exitosamente', ['id' => $this->conLlave($this->module) ? $antes['registro'] : (int)$antes['registro']]);
+        else $this->sendResponse(409, "El intento anterior sí se guardó, con el número {$antes['registro']}", ['error' => 'YA_GUARDADO', 'id' => $antes['registro']]);
+        return true;
+    }
+
+    private function anotarEnvio($id) {
+        if (!preg_match('/^[a-f0-9]{32}$/D', is_string($_GET['envio'] ?? null) ? $_GET['envio'] : '') || !$this->dataDb->query("SELECT to_regclass('sis_envios')")->fetchColumn()) return;
+        $this->dataDb->prepare('UPDATE sis_envios SET registro = ? WHERE clave = ?')->execute([$id, $_GET['envio']]);
+    }
+
     /** Crea o actualiza con los SP genéricos; el registro y sus relaciones se guardan juntos o no se guarda nada. */
     private function guardarGenerico(array $data) {
         try {
             $this->dataDb->beginTransaction();
+            if ($this->method === 'PUT' ? $this->cambiado() : $this->repetido($data)) return;
             $id = $this->generico->guardar($this->method === 'PUT' ? $this->id : null, $data);
+            if ($this->method === 'POST') $this->anotarEnvio($id);
             $this->dataDb->commit();
             if ($this->method === 'POST') {
                 $this->sendResponse(201, ucfirst($this->module) . ' creado exitosamente', ['id' => $id]);
@@ -633,7 +693,9 @@ class ApiRouter {
         try {
             // El registro y sus relaciones se guardan juntos o no se guarda nada
             $this->dataDb->beginTransaction();
+            if ($this->repetido($data)) return;
             $id_creado = $this->crearConConsulta($query, $data);
+            $this->anotarEnvio($id_creado);
             $this->dataDb->commit();
             $this->sendResponse(201, ucfirst($this->module) . ' creado exitosamente', [
                 'id' => $id_creado
@@ -747,12 +809,17 @@ class ApiRouter {
             $otro = $c['options']['modulo'] ?? null;
             if (!$otro) continue;
             $nombres[$otro] = $this->moduloConfig[$otro]['plural'] ?? $otro;
-            $filasOtro = $permisos->verificarPermiso($sesion['usuario_id'], $otro, 'ver', $this->tenant_id) ? $this->listarModulo($otro) : null;
+            $listas[$nombre] = null;
+            if (!$permisos->verificarPermiso($sesion['usuario_id'], $otro, 'ver', $this->tenant_id)) continue;
             $porNombre = $c['options']['campoNombre'] ?? 'nombre';
             $mostrar = $c['options']['mostrar'] ?? $porNombre;
-            $listas[$nombre] = $filasOtro === null ? null : array_column($filasOtro, $mostrar, $c['options']['campoId'] ?? 'id');
-            // Los que se ven como "código - nombre" también se reconocen por cualquiera de los dos
-            if ($mostrar !== $porNombre) foreach ($filasOtro ?? [] as $f) $tambien[$nombre][$f['id']] = [$f['codigo'] ?? null, $f[$porNombre] ?? null];
+            $clave = $c['options']['campoId'] ?? 'id';
+            $listas[$nombre] = [];
+            foreach ($this->filasDe($otro) as $f) {
+                if (array_key_exists($mostrar, $f) && isset($f[$clave])) $listas[$nombre][$f[$clave]] = $f[$mostrar];
+                // Los que se ven como "código - nombre" también se reconocen por cualquiera de los dos
+                if ($mostrar !== $porNombre) $tambien[$nombre][$f['id']] = [$f['codigo'] ?? null, $f[$porNombre] ?? null];
+            }
         }
         $importar = new Importar($moduleKey, $modulo, $campos, $listas, $nombres, $tambien);
         $puede = function ($accion) use ($permisos, $sesion) { return $permisos->verificarPermiso($sesion['usuario_id'], $this->module, $accion, $this->tenant_id); };
@@ -825,8 +892,13 @@ class ApiRouter {
         }
     }
 
-    /** Filas del listado de cualquier módulo del tenant. */
     private function listarModulo($modulo) {
+        $filas = $this->filasDe($modulo);
+        return is_array($filas) ? $filas : iterator_to_array($filas, false);
+    }
+
+    /** Filas del listado de cualquier módulo del tenant, para recorrerlas sin tenerlas todas juntas. */
+    private function filasDe($modulo) {
         $codigo = str_replace('-', '_', $modulo);
         $stmt = $this->configDb->prepare(SQLQueries::modulos_config()['obtener_por_codigo']);
         $stmt->execute(['codigo' => $codigo, 'tenant_id' => $this->tenant_id]);
@@ -834,7 +906,7 @@ class ApiRouter {
         $stmt = $this->configDb->prepare(SQLQueries::modulos_config()['sp']);
         $stmt->execute(['modulo_id' => $id]);
         $sp = $stmt->fetchColumn();
-        if ($sp) return (new CrudGenerico($this->dataDb, $codigo, $this->moduloConfig, json_decode($sp, true)))->listar();
+        if ($sp) return (new CrudGenerico($this->dataDb, $codigo, $this->moduloConfig, json_decode($sp, true)))->listado()->filas();
         $consulta = method_exists($this->queries, $codigo) ? call_user_func([$this->queries, $codigo])['listar'] ?? null : null;
         return $consulta ? $this->sinOcultos($this->dataDb->query($consulta)->fetchAll(PDO::FETCH_ASSOC), $modulo) : [];
     }
@@ -1110,6 +1182,9 @@ class ApiRouter {
         $query = $queriesModule['actualizar'];
         
         try {
+            // El registro y sus relaciones se guardan juntos o no se guarda nada
+            $this->dataDb->beginTransaction();
+            if ($this->cambiado()) return;
             $data = ConConsultas::completar($this->dataDb, $this->module, $this->moduloConfig[$this->module], $query, $this->id, $data);
             $relacionesMM = [];
             $relaciones1N = [];
@@ -1141,8 +1216,6 @@ class ApiRouter {
                 }
             }
 
-            // El registro y sus relaciones se guardan juntos o no se guarda nada
-            $this->dataDb->beginTransaction();
             $stmt = $this->dataDb->prepare($query);
             $this->bindParams($stmt, $data);
             $stmt->execute();
@@ -1179,6 +1252,7 @@ class ApiRouter {
             error_log("Error de actualización: " . $e->getMessage());
             $this->responderErrorGuardado('Error al actualizar: ', $e);
         } catch (InvalidArgumentException $e) {
+            $this->dataDb->rollBack();
             $this->sendResponse(400, $e->getMessage());
         }
     }
@@ -1296,7 +1370,7 @@ try {
     $router = new ApiRouter($tenantManager);
     $router->handleRequest();
     
-} catch (Exception $e) {
+} catch (Throwable $e) {
     http_response_code(500);
     echo json_encode([
         'success' => false,

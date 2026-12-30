@@ -8,6 +8,7 @@
 ini_set('display_errors', '0');
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
+const SIN_LIMITE_DE_ESPERA = true; // crear un tenant copia bases enteras
 require_once '../config/AltaTenant.php';
 
 $responder = function ($codigo, array $cuerpo) {

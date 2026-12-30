@@ -2,6 +2,7 @@
 require_once __DIR__ . '/Diseno.php';
 require_once __DIR__ . '/Validar.php';
 require_once __DIR__ . '/Importar.php';
+require_once __DIR__ . '/Listado.php';
 
 /**
  * CRUD de los módulos que usan los SP genéricos (herramientas/sql/sp_crud.sql).
@@ -33,13 +34,12 @@ class CrudGenerico {
         }
     }
 
-    /** Sin los campos que el diseño dejó no disponibles para la persona. */
-    public function listar() {
-        $filas = isset($this->propios['listar'])
-            ? $this->filas("SELECT to_jsonb(x) FROM {$this->propios['listar']}() x", [])
-            : ($this->llave === null ? $this->filas('SELECT sp_crud_listar(?, ?::jsonb)', [$this->modulo, $this->referencias()])
-                : $this->filas('SELECT sp_crud_llave_listar(?, ?::text[], ?::jsonb)', [$this->modulo, $this->llave, $this->referencias()]));
-        return array_map(function ($f) { return Diseno::visible($f, $this->modulos[$this->modulo] ?? []); }, $filas);
+    /** El listado para buscar, filtrar, ordenar y pedir por página. */
+    public function listado() {
+        $listado = isset($this->propios['listar'])
+            ? Listado::deConsulta($this->db, "SELECT * FROM {$this->propios['listar']}()", true)
+            : Listado::deTabla($this->db, $this->modulo, $this->modulos[$this->modulo]['llave'] ?? null, json_decode($this->referencias(), true));
+        return $listado->visibles(function ($f) { return Diseno::visible($f, $this->modulos[$this->modulo] ?? []); });
     }
 
     public function obtener($id) {

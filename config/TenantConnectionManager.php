@@ -107,27 +107,17 @@ class TenantConnectionManager {
         }
     }
     
+    private function conectarDatos() {
+        $t = $this->currentTenant;
+        return ConfigDb::abrir($t['data_db_name'], $t['data_db_user'], $t['data_db_password'], $t['data_db_host'], $t['data_db_port']);
+    }
+    
     /**
      * Conexión SHARED
      */
     private function createSharedConnection() {
-        $dsn = sprintf(
-            "pgsql:host=%s;port=%s;dbname=%s",
-            $this->currentTenant['data_db_host'],
-            $this->currentTenant['data_db_port'],
-            $this->currentTenant['data_db_name']
-        );
-        
         try {
-            $conn = new PDO(
-                $dsn,
-                $this->currentTenant['data_db_user'],
-                $this->currentTenant['data_db_password']
-            );
-            $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-            
-            return $conn;
-            
+            return $this->conectarDatos();
         } catch (PDOException $e) {
             throw new Exception("Error conectando a BD SHARED: " . Errores::mensaje($e));
         }
@@ -137,23 +127,8 @@ class TenantConnectionManager {
      * Conexión DEDICATED
      */
     private function createDedicatedConnection() {
-        $dsn = sprintf(
-            "pgsql:host=%s;port=%s;dbname=%s",
-            $this->currentTenant['data_db_host'],
-            $this->currentTenant['data_db_port'],
-            $this->currentTenant['data_db_name']
-        );
-        
         try {
-            $conn = new PDO(
-                $dsn,
-                $this->currentTenant['data_db_user'],
-                $this->currentTenant['data_db_password']
-            );
-            $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-            
-            return $conn;
-            
+            return $this->conectarDatos();
         } catch (PDOException $e) {
             throw new Exception("Error conectando a BD DEDICATED: " . Errores::mensaje($e));
         }

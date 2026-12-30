@@ -8,11 +8,12 @@ class Permisos {
 
     const CAMBIAN = ['crear', 'editar', 'eliminar', 'importar'];
 
+    private static $conexion; // la misma para toda la petición
     private $configConnection;
 
     public function __construct() {
         // Conexión a la base de configuración (configuraciones_db)
-        $this->configConnection = ConfigDb::conectar();
+        $this->configConnection = self::$conexion ??= ConfigDb::conectar();
     }
 
     /**

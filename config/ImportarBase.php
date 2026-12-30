@@ -134,7 +134,7 @@ class ImportarBase {
             $this->db->exec("CREATE DATABASE $base TEMPLATE template0 ENCODING 'UTF8'");
             self::pedir($this->db, 'entregar', [$base]);
             $this->restaurar($base, $archivo);
-            $nueva = new PDO(sprintf('pgsql:host=%s;port=%s;dbname=%s', DB_HOST, DB_PORT, $base), ...$this->usuario($base));
+            $nueva = ConfigDb::abrir($base, ...$this->usuario($base));
             if (!$nueva->query("SELECT 1 FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema') LIMIT 1")->fetchColumn()) throw new InvalidArgumentException('El respaldo no trae ninguna tabla');
             $nueva = null;
             self::anotar($base, ['estado' => 'lista']);

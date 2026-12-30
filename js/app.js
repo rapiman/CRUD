@@ -55,7 +55,7 @@ class ApiClient {
         });
     }
     
-    async request(params = {}, method = 'GET', data = null) {
+    async request(params = {}, method = 'GET', data = null, renovada = false) {
         // 2026-12-21: la identidad va en el token de sesión (X-Session-Token);
         // el servidor ya no acepta un usuario_id del navegador.
         const ruta = rutaApiModulo(params.module, this.baseUrl);
@@ -78,18 +78,21 @@ class ApiClient {
         try {
             const response = await fetch(url, options);
             if (response.status === 401) {
-                auth.manejarSesionInvalida();
+                // Con la clave escrita de nuevo se sigue donde se estaba
+                if (!renovada && await auth.manejarSesionInvalida()) return this.request(params, method, data, true);
                 throw new Error('Sesión vencida');
             }
             const result = await response.json();
             
             if (!response.ok) {
-                throw new Error(result.message || 'Error en la solicitud');
+                throw Object.assign(new Error(result.message || 'Error en la solicitud'), { respuesta: result });
             }
 
             return result;
         } catch (error) {
             console.error('API Error:', error);
+            if (error.name === 'TimeoutError') throw Object.assign(new Error('El servidor no respondió a tiempo. Probar de nuevo'), { incierto: true });
+            if (error instanceof TypeError) throw Object.assign(new Error('No hay conexión con el servidor. Probar de nuevo'), { incierto: true });
             throw error;
         }
     }
@@ -99,6 +102,34 @@ class ApiClient {
             page: page,
             limit: limit
         });
+    }
+
+    /**
+     * Guarda un formulario: crea (id null) o actualiza. "estado" es del formulario y dura lo que esté abierto: { version } con que se abrió el registro, y lo que se anota aquí.
+     * Si otra persona lo cambió, o un intento anterior sí se guardó, pregunta. Devuelve el id, o null si se prefirió no guardar.
+     */
+    async guardar(modulo, id, data, estado) {
+        // Así un segundo intento de crear no deja el registro repetido
+        estado.envio ??= Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+        for (;;) {
+            try {
+                if (!id) return (await this.request({ module: modulo, envio: estado.envio }, 'POST', data)).id;
+                await this.request({ module: modulo, id, ...(estado.version && { version: estado.version }) }, 'PUT', data);
+                return id;
+            } catch (error) {
+                const { error: motivo, version, id: guardado } = error.respuesta || {};
+                estado.incierto ||= error.incierto;
+                if (motivo === 'REGISTRO_CAMBIADO') {
+                    if (!await window.sistemaNotificaciones.confirmacion(estado.incierto
+                        ? 'Este registro cambió mientras estaba abierto. Puede ser por el intento anterior, que no alcanzó a responder, o por otra persona. ¿Guardar de todas formas?'
+                        : 'Otra persona cambió este registro mientras estaba abierto. ¿Guardar de todas formas y reemplazar sus cambios?')) return null;
+                    estado.version = version;
+                } else if (motivo === 'YA_GUARDADO') {
+                    if (!await window.sistemaNotificaciones.confirmacion(`El intento anterior sí se guardó, con el número ${panelInicio.escapar(guardado)}. ¿Guardar en ese registro lo que se cambió después?`)) return null;
+                    id = guardado;
+                } else throw error;
+            }
+        }
     }
 
     async crear(modulo, data) {
@@ -187,7 +218,7 @@ class TableManager {
 					const errorOriginal = params.error;
 					params.error = function(xhr, ...resto) {
 						if (xhr && xhr.status === 401) {
-							auth.manejarSesionInvalida();
+							auth.manejarSesionInvalida().then(ok => { if (ok && tableElement.data('bootstrap.table')) tableElement.bootstrapTable('refresh'); });
 						}
 						if (typeof errorOriginal === 'function') {
 							errorOriginal.call(this, xhr, ...resto);

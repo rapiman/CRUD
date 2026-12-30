@@ -1,0 +1,7 @@
+[Unit]
+Description=CRUD: avisar por correo que el respaldo falló
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/php /var/www/html/web/herramientas/respaldo.php --avisar

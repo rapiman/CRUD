@@ -1,0 +1,7 @@
+[Unit]
+Description=CRUD: avisar los errores internos nuevos
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/php /var/www/html/web/herramientas/errores.php

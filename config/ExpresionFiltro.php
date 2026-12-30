@@ -1,7 +1,7 @@
 <?php
 /**
  * Condición avanzada de un filtro, con la forma de un WHERE:  stock <= 5 AND (precio > 10000 OR nombre LIKE '%perro%')
- * El texto nunca llega a la base de datos: se interpreta aquí, con esta gramática, y se evalúa sobre las filas ya listadas.
+ * El texto nunca llega a la base de datos: se interpreta aquí, con esta gramática, y se arma otra condición con las columnas del listado y los valores como parámetros.
  *
  *   expresion  = conjuncion { OR conjuncion }          conjuncion = negacion { AND negacion }
  *   negacion   = NOT negacion | "(" expresion ")" | comparacion
@@ -34,9 +34,9 @@ class ExpresionFiltro {
         if ($this->ver()) $this->inesperado();
     }
 
-    /** true solo si la fila cumple; un resultado desconocido por falta de datos no cumple. */
-    public function cumple(array $fila) {
-        return ($this->arbol)($fila) === true;
+    /** La condición para la consulta del listado. */
+    public function sql(Listado $listado) {
+        return ($this->arbol)($listado);
     }
 
     private function fallar($mensaje) {
@@ -83,7 +83,7 @@ class ExpresionFiltro {
         $this->fallar(($mensaje ?? 'La condición no se entiende') . ($p ? " en «{$p[1]}»" : ' al final'));
     }
 
-    // ----- Gramática: cada parte devuelve una función que recibe la fila y responde true, false o null -----
+    // ----- Gramática: cada parte devuelve una función que recibe el listado y entrega su SQL -----
 
     private function expresion() {
         if (++$this->nivel > self::PROFUNDIDAD) $this->fallar('La condición tiene demasiados paréntesis');
@@ -99,17 +99,10 @@ class ExpresionFiltro {
         return $this->unir($lados, false);
     }
 
-    /** OR termina en el primer true y AND en el primer false; si no lo hay y alguno es null, el resultado es null. */
-    private function unir(array $lados, $corta) {
+    private function unir(array $lados, $o) {
         if (count($lados) === 1) return $lados[0];
-        return function ($fila) use ($lados, $corta) {
-            $resultado = !$corta;
-            foreach ($lados as $lado) {
-                $r = $lado($fila);
-                if ($r === $corta) return $corta;
-                if ($r === null) $resultado = null;
-            }
-            return $resultado;
+        return function ($l) use ($lados, $o) {
+            return '(' . implode($o ? ' OR ' : ' AND ', array_map(function ($lado) use ($l) { return $lado($l); }, $lados)) . ')';
         };
     }
 
@@ -126,10 +119,7 @@ class ExpresionFiltro {
     }
 
     private function negar($f) {
-        return function ($fila) use ($f) {
-            $r = $f($fila);
-            return $r === null ? null : !$r;
-        };
+        return function ($l) use ($f) { return "(NOT {$f($l)})"; };
     }
 
     private function campo() {
@@ -147,33 +137,30 @@ class ExpresionFiltro {
         if ($this->tomar('clave', 'IS')) {
             $no = (bool)$this->tomar('clave', 'NOT');
             $this->exigir('clave', 'NULL');
-            return function ($fila) use ($dato, $no) { return ($dato($fila) === null) !== $no; };
+            return function ($l) use ($dato, $no) { return "({$dato($l)} IS " . ($no ? 'NOT ' : '') . 'NULL)'; };
         }
         $signo = $this->ver('signo');
         if ($signo && in_array($signo[1], ['=', '<>', '!=', '<', '<=', '>', '>='], true)) {
             $this->i++;
             if ($def['tipo'] === 'si_no' && !in_array($signo[1], ['=', '<>', '!='], true)) $this->fallar("«{$def['campo']}» es sí o no: se compara con = TRUE o = FALSE");
-            return $this->comparar($dato, $signo[1], $this->operando($def));
+            return $this->comparar($def, $dato, $signo[1], $this->operando($def));
         }
         $no = (bool)$this->tomar('clave', 'NOT');
         if ($def['tipo'] !== 'si_no' && $this->tomar('clave', 'IN')) {
             $this->exigir('signo', '(');
             $iguales = [];
-            do $iguales[] = $this->comparar($dato, '=', $this->valor($def)); while ($this->tomar('signo', ','));
+            do $iguales[] = $this->comparar($def, $dato, '=', $this->valor($def)); while ($this->tomar('signo', ','));
             $this->exigir('signo', ')');
             $f = $this->unir($iguales, true);
         } elseif ($def['tipo'] !== 'si_no' && $this->tomar('clave', 'BETWEEN')) {
             $desde = $this->valor($def);
             $this->exigir('clave', 'AND');
-            $f = $this->unir([$this->comparar($dato, '>=', $desde), $this->comparar($dato, '<=', $this->valor($def))], false);
+            $f = $this->unir([$this->comparar($def, $dato, '>=', $desde), $this->comparar($def, $dato, '<=', $this->valor($def))], false);
         } elseif ($this->tomar('clave', 'LIKE') || $this->tomar('clave', 'ILIKE')) {
             if (!in_array($def['tipo'], ['texto', 'lista'], true)) $this->fallar("LIKE sirve para textos y «{$def['campo']}» no lo es");
             $p = $this->tomar('texto') ?? $this->inesperado('Se esperaba un texto entre comillas simples');
-            $patron = mb_str_split(Filtros::plano($p[1]));
-            $f = function ($fila) use ($dato, $patron) {
-                $v = $dato($fila);
-                return $v === null ? null : self::parecido(mb_str_split($v), $patron);
-            };
+            $patron = Filtros::plano($p[1]);
+            $f = function ($l) use ($dato, $patron) { return "({$dato($l)} LIKE {$l->valor($patron)} ESCAPE '')"; };
         } elseif (!$no && $def['tipo'] === 'si_no') {
             return $dato;
         } else {
@@ -218,7 +205,7 @@ class ExpresionFiltro {
                 $ayuda = 'un texto entre comillas simples';
         }
         if ($v === null) $this->inesperado("«{$def['campo']}» se compara con {$ayuda}; revisar");
-        return function () use ($v) { return $v; };
+        return function ($l) use ($v) { return is_bool($v) ? ($v ? 'TRUE' : 'FALSE') : $l->valor((string)$v, is_float($v) ? 'numeric' : 'text'); };
     }
 
     /** Lo que sigue a HOY: "+ 7", "- 7", o "-7", que se lee como un número. */
@@ -235,64 +222,28 @@ class ExpresionFiltro {
         return $signo . $n[1];
     }
 
-    // ----- Evaluación -----
+    // ----- SQL -----
 
+    /** El dato de la columna, o NULL si está vacío. */
     private function dato(array $def) {
-        $campo = $def['campo'];
-        $tipo = $def['tipo'];
-        return function ($fila) use ($campo, $tipo) {
-            $v = $fila[$campo] ?? null;
-            if ($v === null || $v === '' || $v === []) return null;
-            if ($tipo === 'numero') return (float)$v;
-            if ($tipo === 'si_no') return filter_var($v, FILTER_VALIDATE_BOOLEAN) || $v === 't';
-            if ($tipo === 'fecha') return str_replace('T', ' ', substr((string)$v, 0, 16));
-            return Filtros::plano(is_array($v) ? json_encode($v, JSON_UNESCAPED_UNICODE) : (string)$v);
+        return function ($l) use ($def) {
+            $campo = $def['campo'];
+            if (!$l->tiene($campo)) return 'NULL';
+            if ($def['tipo'] === 'si_no') return $l->siNo($campo);
+            $valor = $def['tipo'] === 'numero' ? $l->numero($campo) : ($def['tipo'] === 'fecha' ? "replace(left({$l->texto($campo)}, 16), 'T', ' ')" : Listado::plano($l->texto($campo)));
+            return "(CASE WHEN NOT ({$l->vacio($campo)}) THEN $valor END)";
         };
     }
 
-    private function comparar($a, $signo, $b) {
-        return function ($fila) use ($a, $signo, $b) {
-            list($x, $y) = [$a($fila), $b($fila)];
-            if ($x === null || $y === null) return null;
-            if (is_string($x)) {
-                // Una fecha sin hora vale por el día completo
-                if (preg_match('/^\d{4}-\d{2}-\d{2}( |$)/', $x) && preg_match('/^\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?$/D', $y)) {
-                    $largo = min(strlen($x), strlen($y));
-                    list($x, $y) = [substr($x, 0, $largo), substr($y, 0, $largo)];
-                }
-                $c = strcmp($x, $y);
-            } else {
-                $c = $x <=> $y;
+    private function comparar(array $def, $a, $signo, $b) {
+        return function ($l) use ($def, $a, $signo, $b) {
+            list($x, $y) = [$a($l), $b($l)];
+            if ($def['tipo'] === 'fecha') { // una fecha sin hora vale por el día completo
+                $largo = "LEAST(length($x), length($y))";
+                list($x, $y) = ["left($x, $largo)", "left($y, $largo)"];
             }
-            switch ($signo) {
-                case '=': return $c === 0;
-                case '<': return $c < 0;
-                case '<=': return $c <= 0;
-                case '>': return $c > 0;
-                case '>=': return $c >= 0;
-            }
-            return $c !== 0;
+            if ($signo === '!=') $signo = '<>';
+            return in_array($def['tipo'], ['numero', 'si_no'], true) ? "($x $signo $y)" : "($x COLLATE \"C\" $signo $y)";
         };
-    }
-
-    /** LIKE sin expresiones regulares, para que un patrón con muchos % no demore. */
-    private static function parecido(array $t, array $p) {
-        list($i, $j, $marca, $desde) = [0, 0, -1, 0];
-        while ($i < count($t)) {
-            if ($j < count($p) && $p[$j] === '%') {
-                $marca = $j++;
-                $desde = $i;
-            } elseif ($j < count($p) && ($p[$j] === '_' || $p[$j] === $t[$i])) {
-                $i++;
-                $j++;
-            } elseif ($marca >= 0) {
-                $j = $marca + 1;
-                $i = ++$desde;
-            } else {
-                return false;
-            }
-        }
-        while ($j < count($p) && $p[$j] === '%') $j++;
-        return $j === count($p);
     }
 }

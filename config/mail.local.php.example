@@ -13,5 +13,8 @@ define('MAIL_FROM_NAME', 'CRUD');
 // Correos de los avisos: '' no envía, una dirección recibe todos (para probar), 'todos' envía a cada destinatario
 define('AVISOS_CORREO', '');
 
+// Quien administra el servidor: recibe los respaldos que fallan y los errores internos (herramientas/respaldo.php y errores.php)
+define('RESPALDO_CORREO', '');
+
 // Dirección pública del CRUD, para el enlace del correo (con / final)
 define('APP_URL', 'https://ejemplo.com/crud/');

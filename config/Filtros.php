@@ -3,7 +3,7 @@
  * Filtros de los listados. Un filtro es una lista de condiciones [campo, operador, valor] que deben cumplirse todas.
  * Los campos son las columnas configuradas del listado, así que no se puede filtrar por algo que no se muestra.
  * La condición avanzada es ['', 'sql', texto] y se interpreta en ExpresionFiltro; se suma a las demás.
- * Se aplican sobre las filas ya listadas: sirven igual para los módulos con SP genéricos y con SP propios.
+ * Se escriben en la consulta del listado (config/Listado.php): sirven igual para los módulos con SP genéricos y con SP propios.
  */
 require_once __DIR__ . '/Panel.php';
 require_once __DIR__ . '/ExpresionFiltro.php';
@@ -58,7 +58,7 @@ class Filtros {
 
     /** Devuelve las condiciones revisadas. Lanza InvalidArgumentException si alguna no sirve. */
     public static function revisar($condiciones, array $campos) {
-        if (!is_array($condiciones) || $condiciones !== array_values($condiciones) || count($condiciones) > self::MAXIMO) {
+        if (!is_array($condiciones) || $condiciones !== array_values($condiciones) || count($condiciones) > self::MAXIMO || strpos(json_encode($condiciones), '\u0000') !== false) {
             throw new InvalidArgumentException('El filtro no es válido');
         }
         return array_map(function ($c) use ($campos) {
@@ -126,33 +126,23 @@ class Filtros {
         return is_string($v) && trim($v) !== '' && mb_strlen($v) <= 200;
     }
 
-    public static function aplicar(array $filas, array $condiciones, array $campos) {
-        if (!$condiciones || !$filas) return $filas;
-        $pruebas = $expresiones = [];
+    /** Agrega las condiciones, ya revisadas, al listado. */
+    public static function aplicar(Listado $listado, array $condiciones, array $campos) {
         foreach ($condiciones as $c) {
             if ($c[1] === 'sql') {
-                $expresiones[] = new ExpresionFiltro($c[2], $campos);
+                $listado->donde((new ExpresionFiltro($c[2], $campos))->sql($listado));
                 continue;
             }
-            $def = $campos[$c[0]];
-            $op = $c[1];
-            $valor = $c[2] ?? null;
+            list($def, $op, $valor) = [$campos[$c[0]], $c[1], $c[2] ?? null];
             if ($op === 'periodo') {
                 $hoy = new DateTimeImmutable('today', new DateTimeZone('America/Santiago'));
                 $valor = array_map(function ($d) { return $d->format('Y-m-d'); }, Panel::fechas($valor, $hoy));
                 $op = 'entre';
             }
-            $pruebas[] = [self::clave($filas, $def), $def['tipo'], $op, $valor];
+            $columna = self::clave($listado, $def);
+            if (!$listado->tiene($columna)) $listado->ninguna();
+            else $listado->donde(self::condicion($listado, $columna, $def['tipo'], $op, $valor));
         }
-        return array_values(array_filter($filas, function ($fila) use ($pruebas, $expresiones) {
-            foreach ($pruebas as $p) {
-                if (!self::cumple($fila[$p[0]] ?? null, $p[1], $p[2], $p[3])) return false;
-            }
-            foreach ($expresiones as $e) {
-                if (!$e->cumple($fila)) return false;
-            }
-            return true;
-        }));
     }
 
     /**
@@ -171,45 +161,36 @@ class Filtros {
     }
 
     /** Lo que se puede elegir en un campo de tipo lista: sus opciones y los demás valores presentes en el listado. */
-    public static function valores(array $filas, array $def) {
-        $clave = self::clave($filas, $def);
-        $valores = [];
-        foreach ($filas as $f) {
-            if (($f[$clave] ?? '') !== '') $valores[(string)$f[$clave]] = (string)($f[$def['campo']] ?? $f[$clave]);
-        }
+    public static function valores(Listado $listado, array $def) {
+        $clave = self::clave($listado, $def);
+        $valores = $listado->tiene($clave) ? $listado->distintos($clave, $listado->tiene($def['campo']) ? $def['campo'] : $clave) : [];
         natcasesort($valores);
         $valores = array_column($def['opciones'] ?? [], 'texto', 'valor') + $valores;
         return array_map(function ($v, $t) { return ['valor' => (string)$v, 'texto' => $t]; }, array_keys($valores), $valores);
     }
 
     /** Hay listados con SP propio que traen el nombre y no el id. */
-    private static function clave(array $filas, array $def) {
-        return isset($def['clave']) && $filas && array_key_exists($def['clave'], $filas[0]) ? $def['clave'] : $def['campo'];
+    private static function clave(Listado $listado, array $def) {
+        return isset($def['clave']) && $listado->tiene($def['clave']) ? $def['clave'] : $def['campo'];
     }
 
-    private static function cumple($v, $tipo, $op, $valor) {
-        if ($tipo === 'si_no') return (filter_var($v, FILTER_VALIDATE_BOOLEAN) || $v === 't') === $valor;
-        $vacio = $v === null || $v === '' || $v === [];
+    private static function condicion(Listado $l, $columna, $tipo, $op, $valor) {
+        if ($tipo === 'si_no') return "COALESCE({$l->siNo($columna)}, FALSE) = " . ($valor ? 'TRUE' : 'FALSE');
+        $vacio = $l->vacio($columna);
         if ($op === 'vacio') return $vacio;
-        if ($op === 'no_vacio') return !$vacio;
+        if ($op === 'no_vacio') return "NOT ($vacio)";
+        if ($tipo === 'lista') {
+            $prueba = "{$l->texto($columna)} IN (SELECT jsonb_array_elements_text({$l->valor(json_encode($valor, JSON_UNESCAPED_UNICODE), 'jsonb')}))";
+        } elseif ($tipo === 'texto') {
+            list($dato, $buscado) = [Listado::plano($l->texto($columna)), $l->valor(self::plano($valor))];
+            $prueba = $op === '=' ? "$dato = $buscado" : "position($buscado in $dato) > 0";
+        } else {
+            $dato = $tipo === 'fecha' ? "left({$l->texto($columna)}, 10) COLLATE \"C\"" : $l->numero($columna);
+            $a = function ($v) use ($l, $tipo) { return $tipo === 'fecha' ? $l->valor($v) : $l->valor((string)$v, 'numeric'); };
+            $prueba = $op === 'entre' ? "$dato BETWEEN {$a($valor[0])} AND {$a($valor[1])}" : "$dato " . ($op === '<>' ? '=' : $op) . " {$a($valor)}";
+        }
         // Un registro sin dato cumple solo las condiciones que excluyen
-        if ($vacio) return in_array($op, ['<>', 'no_contiene', 'no_en'], true);
-        if ($tipo === 'lista') return in_array((string)$v, $valor, true) === ($op === 'en');
-        if ($tipo === 'texto') {
-            $v = is_array($v) ? json_encode($v, JSON_UNESCAPED_UNICODE) : (string)$v;
-            if ($op === '=') return self::plano($v) === self::plano($valor);
-            return (mb_strpos(self::plano($v), self::plano($valor)) !== false) === ($op === 'contiene');
-        }
-        if ($tipo === 'fecha') $v = substr((string)$v, 0, 10);
-        else $v = (float)$v;
-        switch ($op) {
-            case '=': return $v == $valor;
-            case '<>': return $v != $valor;
-            case '<=': return $v <= $valor;
-            case '>=': return $v >= $valor;
-            case 'entre': return $v >= $valor[0] && $v <= $valor[1];
-        }
-        return false;
+        return in_array($op, ['<>', 'no_contiene', 'no_en'], true) ? "$vacio OR NOT ($prueba)" : "NOT ($vacio) AND $prueba";
     }
 
     /** Sin mayúsculas ni tildes, para que "cirugia" encuentre "Cirugía". */

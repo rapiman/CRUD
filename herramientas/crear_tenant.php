@@ -59,6 +59,7 @@ const PARAMETROS_SP = ['listar' => '', 'obtener' => 'integer', 'crear' => 'integ
     'actualizar' => 'integer,jsonb', 'eliminar' => 'integer'];
 const SP_LLAVE = __DIR__ . '/sql/sp_crud_llave.sql';
 const SP_GENERICOS = [__DIR__ . '/sql/sp_crud.sql', __DIR__ . '/sql/sp_panel.sql', __DIR__ . '/sql/sp_avisos.sql'];
+const SQL_ENVIOS = __DIR__ . '/sql/sis_envios.sql';
 const SP_AUDITORIA = __DIR__ . '/sql/sp_auditoria.sql';
 const SP_ARCHIVOS = __DIR__ . '/sql/sp_archivos.sql';
 const SP_ESTADOS = __DIR__ . '/sql/sp_estados.sql';
@@ -1192,9 +1193,7 @@ function usuarioDeDatos() {
 }
 
 function conectarA($base) {
-    $db = new PDO(sprintf('pgsql:host=%s;port=%s;dbname=%s', DB_HOST, DB_PORT, $base), ...usuarioDeDatos());
-    $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-    return $db;
+    return ConfigDb::abrir($base, ...usuarioDeDatos());
 }
 
 /**
@@ -1383,7 +1382,7 @@ try {
     $datos->beginTransaction();
     if ($importada && !$origen['datos']) vaciar($datos);
     if ($directa) $datos->exec("SET LOCAL lock_timeout = '5s'"); // la usa otro sistema: no se lo deja esperando
-    $datos->exec($sql . implode("\n", array_map('file_get_contents', array_merge($directa ? [SP_GENERICOS[0]] : SP_GENERICOS, $origen ? [SP_LLAVE] : []))) . "\n" . $def['sql'] . "\n" . sqlAuditoria($def['auditoria'], $pendientes) . sqlArchivos($pendientes) . ($origen ? '' : sqlEstados($pendientes)));
+    $datos->exec($sql . implode("\n", array_map('file_get_contents', array_merge($directa ? [SP_GENERICOS[0]] : array_merge(SP_GENERICOS, [SQL_ENVIOS]), $origen ? [SP_LLAVE] : []))) . "\n" . $def['sql'] . "\n" . sqlAuditoria($def['auditoria'], $pendientes) . sqlArchivos($pendientes) . ($origen ? '' : sqlEstados($pendientes)));
     if ($faltan = spFaltantes($datos, $pendientes)) {
         throw new Exception(implode("\n  - ", $faltan));
     }

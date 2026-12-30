@@ -1,6 +1,6 @@
 <?php
 // Copiar como config/db.local.php (NO va al repo) y completar.
-define('DB_HOST', 'localhost');
+define('DB_HOST', '127.0.0.1'); // directo, si PostgreSQL está en este mismo servidor
 define('DB_PORT', '5432');
 define('DB_NAME', 'configuraciones_db');
 define('DB_USER', 'crud');

@@ -1,0 +1,9 @@
+[Unit]
+Description=CRUD: revisar los errores cada hora
+
+[Timer]
+OnCalendar=*:07
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

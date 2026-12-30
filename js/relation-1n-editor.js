@@ -374,6 +374,8 @@ class RelationOneToMany {
                 } else if (campo.options) {
                     console.warn(`⚠️ Campo ${campo.name} tiene options pero no es array:`, campo.options);
                 }
+                // Como en el formulario: lo que ya tiene la fila se conserva aunque no venga en la lista
+                if (this.editingIndex !== null && (valor ?? '') !== '' && Array.isArray(campo.options) && !campo.options.some(opt => valor == opt.value)) html += `<option value="${esc(valor)}" selected>${esc(valor)}</option>`;
                 html += `</select>`;
                 break;
                 

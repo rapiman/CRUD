@@ -411,9 +411,9 @@ class Ficha {
         }
     }
 
-    /** Registro con sus filas hijas. Se vuelve a pedir antes de guardar, para saber si otra persona lo cambió. */
+    /** Registro con sus filas hijas. Sin versión del servidor, como en Usuarios, se vuelve a pedir antes de guardar para saber si otra persona lo cambió. */
     async traer(form, campos, f) {
-        const registro = (await window.api.request({ module: f.modulo, id: f.id, action: 'obtener' })).data;
+        const { data: registro, version } = await window.api.request({ module: f.modulo, id: f.id, action: 'obtener' });
         const foto = {};
         for (const c of campos) {
             const relacion = { 'relation-1n': 'relation_1n', 'relation-mm': 'relation_mm' }[c.type];
@@ -423,6 +423,7 @@ class Ficha {
             if (c.type === 'relation-mm') foto[c.name].sort((a, b) => a - b);
         }
         form.foto = JSON.stringify(foto);
+        form.estado = { version };
         return registro;
     }
 
@@ -655,7 +656,7 @@ class Ficha {
         const cuerpo = this.marco.querySelector('.ficha-cuerpo');
         this.guardando = boton.disabled = cuerpo.inert = true;
         try {
-            if (f.id) {
+            if (f.id && !form.estado.version) {
                 const antes = form.foto;
                 await this.traer(form, form.getCamposConfig(f.modulo), f);
                 if (form.foto !== antes && !await window.sistemaNotificaciones.confirmacion(
@@ -663,9 +664,11 @@ class Ficha {
                     form.foto = antes;
                     return;
                 }
-                await window.api.actualizar(f.modulo, f.id, datos);
-            } else {
-                f.id = (await window.api.crear(f.modulo, datos)).id;
+            }
+            const id = await window.api.guardar(f.modulo, f.id, datos, form.estado ??= {});
+            if (id === null) return;
+            if (!f.id) {
+                f.id = id;
                 f.modo = auth.tienePermiso(f.modulo, 'editar') ? 'editar' : 'ver';
                 const { clave } = this.pestanas[f.pestana]; // ya guardado tiene más pestañas
                 f.pestana = Math.max(this.pestanasDe(f.modulo, true).findIndex(p => p.clave === clave), 0);

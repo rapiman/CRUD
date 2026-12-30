@@ -38,8 +38,7 @@ class AltaTenant {
         $usuario = [DB_USER, DB_PASS];
         if (is_string($base) && preg_match(ImportarBase::NOMBRE, $base)) $usuario = self::$usuario = (new ImportarBase($db))->usuarioDeLista($base);
         elseif (!is_string($base) || !in_array($base, self::bases($db), true)) throw new ErrorAlta('Esa base de datos no existe, o ya la usa un tenant');
-        $datos = new PDO(sprintf('pgsql:host=%s;port=%s;dbname=%s', DB_HOST, DB_PORT, $base), ...$usuario);
-        $datos->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        $datos = ConfigDb::abrir($base, ...$usuario);
         // Para usarla directamente hay que poder cambiar sus tablas; para copiarla, leerlas
         $puede = $directa ? "pg_has_role(relowner, 'USAGE')" : "has_table_privilege(c.oid, 'SELECT')";
         if ($datos->query("SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = relnamespace WHERE relkind IN ('r', 'p') AND nspname NOT IN ('information_schema', 'pg_catalog', 'pg_toast')

@@ -1,0 +1,12 @@
+[Unit]
+Description=CRUD: respaldo de las bases y los archivos
+After=network-online.target postgresql.service
+OnFailure=crud-respaldo-aviso.service
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+ExecStart=/usr/bin/php /var/www/html/web/herramientas/respaldo.php
+TimeoutStartSec=1h
